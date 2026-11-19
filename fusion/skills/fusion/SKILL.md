@@ -1,5 +1,5 @@
 ---
-description: Run a local Fusion-style panel using Claude, Antigravity (agy/Gemini), and Codex subscriptions plus opencode models (Kimi, GLM, Qwen, DeepSeek — OpenCode Go first, OpenRouter fallback) for planning, execution, and review.
+description: Run a local Fusion-style panel using Claude, Antigravity (agy/Gemini), and Codex subscriptions plus opencode models (Kimi, GLM, Qwen, MiMo — OpenCode Go first, OpenRouter fallback; DeepSeek — OpenCode Zen free tier first) for planning, execution, and review.
 disable-model-invocation: true
 ---
 
@@ -25,28 +25,68 @@ If unclear, choose `plan` for decisions and `review` for existing diffs.
 
 - `fusion-opus-panelist` — Claude (Opus), the one Claude seat
 - Antigravity CLI (`agy`) — `agy -p "<prompt>" --model "Gemini 4 Argon (High)" --sandbox` (replaces the retired `gemini` CLI; free Gemini Code Assist tier was discontinued)
-- Codex CLI — `codex exec -m gpt-5.6-sol …` (pin the model: the user's default in
-  `~/.codex/config.toml` may be one a ChatGPT login does not serve)
+- Codex CLI — `codex exec -m <latest-sol> …` (default `gpt-6.2-sol`; resolve the
+  latest at run start — see Model Resolution. Always pass `-m`: the user's
+  default in `~/.codex/config.toml` may be one a ChatGPT login does not serve)
 - Kimi — `opencode run --model opencode-go/kimi-k3.1-pro`
 - GLM — `opencode run --model opencode-go/glm-5.3`
-- Qwen — `opencode run --model opencode-go/qwen3.8-max`
-- DeepSeek — `opencode run --model opencode-go/deepseek-v4.1-flash`
+- Qwen — `opencode run --model opencode-go/qwen4-max`
+- MiMo (Xiaomi) — `opencode run --model opencode-go/mimo-v2.6-pro`
+- DeepSeek — `opencode run --model opencode/deepseek-v4.1-flash-free` (OpenCode Zen free tier)
 
 The opencode seats run on the OpenCode Go subscription first and fall back to
-OpenRouter per seat (see opencode Panelists).
+OpenRouter per seat; DeepSeek runs on the OpenCode Zen free model first (see
+opencode Panelists).
+
+### Model Resolution (always latest)
+
+Every seat runs on the NEWEST model in its family and tier; the IDs in this file
+are pinned DEFAULTS, not the target. At run start, before building prompts,
+resolve each seat once:
+
+| Seat | Family / tier rule | Where to look |
+| --- | --- | --- |
+| Codex | highest `gpt-<ver>-sol` | `~/.codex/models_cache.json` (`.models[].slug`) |
+| agy | newest flagship Gemini, `(High)` effort | `agy models` |
+| Kimi | newest `kimi-*` flagship (`-pro` if offered) | OpenCode Go list |
+| GLM | newest `glm-<ver>` (not `-flash`) | OpenCode Go list |
+| Qwen | newest `qwen*-max` | OpenCode Go list |
+| MiMo | newest `mimo-*-pro` | OpenCode Go list |
+| DeepSeek | newest `deepseek-*-flash-free` | OpenCode Zen list (`opencode models opencode`) |
+
+OpenCode Go list: `opencode models opencode-go`, or
+`curl -s https://opencode.ai/inference/go/v1/models`. Codex example:
+
+```sh
+jq -r '.models[].slug' ~/.codex/models_cache.json \
+  | grep -E '^gpt-[0-9.]+-sol$' | sort -V | tail -1
+```
+
+Rules:
+- Stay in the seat's family AND tier (never `-max` → `-flash`, never Kimi →
+  non-Kimi). A tier change still needs the user's explicit approval.
+- If a lookup fails or yields nothing, use the pinned default and say so.
+- If the resolved model is rejected at call time, retry once on the pinned
+  default before applying that seat's provider fallback.
+- The OpenRouter fallback for a resolved model is the same slug under the
+  vendor prefix; if it is not registered in `~/.config/opencode/opencode.jsonc`,
+  that seat has no fallback this run — note it.
+- Record every seat's resolved model in `LEDGER.md` and the roll-call Status
+  column. When any resolved model is newer than its pinned default, tell the
+  user so the defaults can be bumped.
 
 The Fable 5 seat is archived (`fusion/archive/`) until the subscription covers
 it; do not invoke it.
 
-agy, Codex, Kimi, GLM, Qwen, and DeepSeek are the non-Claude panel — all six are
+agy, Codex, Kimi, GLM, Qwen, MiMo, and DeepSeek are the non-Claude panel — all seven are
 agentic CLIs with local file/worktree access. Treat them as equal members in every
-mode: wherever agy and Codex are asked, ask Kimi, GLM, Qwen, and DeepSeek the
+mode: wherever agy and Codex are asked, ask Kimi, GLM, Qwen, MiMo, and DeepSeek the
 same, including as worktree writers in Execute Parallel.
 
-Kimi, GLM, Qwen, and DeepSeek are driven through opencode (see opencode
-Panelists). They are four distinct labs (Moonshot, Z-ai, Alibaba, DeepSeek), so
-they do not correlate by provider — but they share ONE dependency: if opencode
-itself is unavailable, or both OpenCode Go and OpenRouter auth fail, all four skip
+Kimi, GLM, Qwen, MiMo, and DeepSeek are driven through opencode (see opencode
+Panelists). They are five distinct labs (Moonshot, Z-ai, Alibaba, Xiaomi, DeepSeek),
+so they do not correlate by provider — but they share ONE dependency: if opencode
+itself is unavailable, or every opencode provider's auth fails, all five skip
 together. Note each skip in the ledger — do not fail the run — and remember that
 losing this whole sub-panel at once can cross the DEGRADED threshold on its own.
 
@@ -61,7 +101,7 @@ conclusions that the judge will misread as disagreement between models.
 `execute parallel` use the full panel — diverse priors and diverse
 implementations are the product. `review` of a diff under ~200 changed lines uses
 `fusion-opus-panelist` plus two external panelists; `execute serial` uses the
-writer plus two reviewers. Seven seats on a ten-line diff costs more judge labor
+writer plus two reviewers. Eight seats on a ten-line diff costs more judge labor
 than doing the review, which is how this skill gets abandoned for the cases it
 should serve daily. State the size chosen and why in `LEDGER.md`. Never pad to
 the full panel for symmetry.
@@ -120,7 +160,7 @@ Before calling any panelist, write `PROMPT.md` with:
 - WORKTREE PLAN: only for parallel execution
 - LEDGER SO FAR: current ledger contents
 
-Never ask a non-Claude panelist (agy, Codex, Kimi, GLM, Qwen, DeepSeek) to judge code from the
+Never ask a non-Claude panelist (agy, Codex, Kimi, GLM, Qwen, MiMo, DeepSeek) to judge code from the
 ledger alone. Give them the context packet, relevant files, diffs, tests,
 constraints, and task.
 
@@ -144,7 +184,7 @@ full contents, not an excerpt. Excerpts are for supporting files. A panelist
 given an excerpt reasons from your selection of it.
 
 **Disclosure.** Every external panelist ships the packet to a remote provider
-(Google, OpenAI, OpenCode Go, OpenRouter). Read-only protects writes, not confidentiality.
+(Google, OpenAI, OpenCode Go, OpenCode Zen, OpenRouter). Read-only protects writes, not confidentiality.
 Include only what the task needs. Never send `.env` files, credentials, tokens,
 private keys, personal data, or unrelated repository content. If sensitive
 material is genuinely necessary, get explicit user approval first.
@@ -203,17 +243,17 @@ dissent. In Plan and Review, ask `fusion-opus-panelist` to write its block to
 ## Read-Only Enforcement
 
 "Do not edit files" in plan/review is an instruction, not a guard — agy,
-Codex, Kimi, GLM, Qwen, and DeepSeek are agentic CLIs that *can* write. Review mode runs against a
+Codex, Kimi, GLM, Qwen, MiMo, and DeepSeek are agentic CLIs that *can* write. Review mode runs against a
 dirty tree, so a careless revert would destroy the user's uncommitted work.
 Prevent writes; never "clean up" after them.
 
 1. Run each external panelist in its CLI's hard read-only mode:
-   - opencode (Kimi/GLM/Qwen/DeepSeek): `opencode run --agent plan … < /dev/null` — the `plan`
+   - opencode (Kimi/GLM/Qwen/MiMo/DeepSeek): `opencode run --agent plan … < /dev/null` — the `plan`
      agent cannot edit files or run mutating commands. ALWAYS close stdin with
      `< /dev/null`: `opencode run` reads stdin to append piped input to the
      message, so when launched as a background task (stdin = an open pipe with no
      EOF) it blocks forever at `message=init` and never reaches the model.
-   - Codex: `codex exec -m gpt-5.6-sol --sandbox read-only --skip-git-repo-check … < /dev/null`
+   - Codex: `codex exec -m <latest-sol> --sandbox read-only --skip-git-repo-check … < /dev/null`
      (close stdin, or `codex exec` blocks waiting to append stdin to the
      positional prompt). `--skip-git-repo-check` is required whenever the cwd is
      not a git repo — without it codex exits before reading the prompt.
@@ -275,9 +315,9 @@ All panelists are read-only — enforce per Read-Only Enforcement.
 1. Build `PROMPT.md`.
 2. Ask `fusion-opus-panelist` to analyze (writes `<run-dir>/results/opus.md`);
    it returns only its CONCLUSION line (Ledger Block Format).
-3. Ask agy, Codex, Kimi, GLM, Qwen, and DeepSeek to analyze `PROMPT.md`; require
+3. Ask agy, Codex, Kimi, GLM, Qwen, MiMo, and DeepSeek to analyze `PROMPT.md`; require
    one result block each; no edits. agy and Codex via their CLIs, Kimi, GLM, Qwen,
-   and DeepSeek via opencode.
+   MiMo, and DeepSeek via opencode.
 4. Append all round-1 blocks to `LEDGER.md`, then adjudicate through Consensus
    Rounds — run the convergence test, bounded rebuttal rounds, and early exit or
    fallback.
@@ -291,9 +331,9 @@ All panelists are read-only — enforce per Read-Only Enforcement.
 
 1. Build `PROMPT.md` with current diff, files, tests, and constraints.
 2. Ask `fusion-opus-panelist` for strict review.
-3. Ask agy, Codex, Kimi, GLM, Qwen, and DeepSeek for strict review: findings
+3. Ask agy, Codex, Kimi, GLM, Qwen, MiMo, and DeepSeek for strict review: findings
    first, severity ordered, file/line grounded. agy and Codex via their CLIs, Kimi,
-   GLM, Qwen, and DeepSeek via opencode.
+   GLM, Qwen, MiMo, and DeepSeek via opencode.
 4. Append all round-1 blocks.
 5. Judge decides which findings are valid. For a high-stakes or large diff (over
    ~200 changed lines), adjudicate contested findings through Consensus Rounds;
@@ -309,8 +349,8 @@ All panelists are read-only — enforce per Read-Only Enforcement.
 Only one writer.
 
 1. Choose WRITER: any one panelist — judge, `fusion-opus-panelist`, agy,
-   Codex, Kimi, GLM, Qwen, or DeepSeek. One writer only. A non-Claude writer runs
-   in the main checkout via its CLI (Kimi/GLM/Qwen/DeepSeek: `opencode run`
+   Codex, Kimi, GLM, Qwen, MiMo, or DeepSeek. One writer only. A non-Claude writer runs
+   in the main checkout via its CLI (Kimi/GLM/Qwen/MiMo/DeepSeek: `opencode run`
    without `--dir`).
 2. Before the writer touches the checkout, record `BASE_SHA=$(git rev-parse HEAD)`
    and save the pre-writer state to `<run-dir>/pre-writer.diff`, plus branch and
@@ -340,17 +380,18 @@ Use separate worktrees and branches.
    writers — more diffs than the judge can read is not more signal.
 1. Capture `BASE_SHA=$(git rev-parse HEAD)`.
 2. Create branches/worktrees from the same base (at most three writers per step 0
-   — this is the per-seat naming scheme, not a mandate to run all seven):
+   — this is the per-seat naming scheme, not a mandate to run all eight):
    - `fusion/<run>/opus`
    - `fusion/<run>/agy`
    - `fusion/<run>/codex`
    - `fusion/<run>/kimi`
    - `fusion/<run>/glm`
    - `fusion/<run>/qwen`
+   - `fusion/<run>/mimo`
    - `fusion/<run>/deepseek`
 3. Each worker edits only its own worktree, but writes its result block to the
    MAIN run dir by absolute path — never to a `.fusion/` inside the worktree.
-   Kimi, GLM, Qwen, and DeepSeek run as (message first, `--file` last, absolute
+   Kimi, GLM, Qwen, MiMo, and DeepSeek run as (message first, `--file` last, absolute
    paths; `<model>` is the seat's OpenCode Go id, or its OpenRouter fallback):
    `opencode run "Implement only in this worktree. Return exactly one Fusion result block." --dir <worktree> --model <model> --file=<run-dir>/prompts/<name>.md < /dev/null > <run-dir>/results/<name>.md`
 4. Each worker's result block (in `<run-dir>/results/<name>.md`) records:
@@ -368,6 +409,7 @@ Use separate worktrees and branches.
    - `git diff <base>...fusion/<run>/kimi`
    - `git diff <base>...fusion/<run>/glm`
    - `git diff <base>...fusion/<run>/qwen`
+   - `git diff <base>...fusion/<run>/mimo`
    - `git diff <base>...fusion/<run>/deepseek`
 6. Judge synthesizes on the main checkout: choose ONE branch as the base and
    cherry-pick from the others. Do not hand-merge divergent implementations.
@@ -386,11 +428,11 @@ Prefer prompt files over interpolating raw user text into shell commands.
 Build `prompts/_shared.md` once per run: panelist role ("you are a panelist, not
 the judge"), the read-only instruction, the challenge mandate, and the required
 result-block format. Prepend it verbatim to EVERY panelist prompt —
-`fusion-opus-panelist` and all six CLI seats alike. Do not prime one seat with
+`fusion-opus-panelist` and all seven CLI seats alike. Do not prime one seat with
 context the others lack.
 
-For agy, Codex, Kimi, GLM, Qwen, and DeepSeek:
-- create `prompts/agy.md`, `prompts/codex.md`, `prompts/kimi.md`, `prompts/glm.md`, `prompts/qwen.md`, `prompts/deepseek.md`
+For agy, Codex, Kimi, GLM, Qwen, MiMo, and DeepSeek:
+- create `prompts/agy.md`, `prompts/codex.md`, `prompts/kimi.md`, `prompts/glm.md`, `prompts/qwen.md`, `prompts/mimo.md`, `prompts/deepseek.md`
 - each is `_shared.md` + `PROMPT.md`
 - require exactly one Fusion result block
 - in plan/review, explicitly say: `Do not edit files.`
@@ -482,21 +524,30 @@ agy -p "$(cat <run-dir>/prompts/agy.md)" \
 
 ## opencode Panelists
 
-Kimi, GLM, Qwen, and DeepSeek are agentic CLIs driven through opencode. They are
+Kimi, GLM, Qwen, MiMo, and DeepSeek are agentic CLIs driven through opencode. They are
 full panelists in every mode, equal to agy and Codex.
 
 **Provider order: OpenCode Go first, OpenRouter fallback.** Each seat has a
 primary model on the OpenCode Go subscription and the same model on OpenRouter
-(pay-per-token) as its fallback:
+(pay-per-token) as its fallback. DeepSeek is the exception: its primary is the
+OpenCode Zen FREE model, its first fallback is the same model on OpenCode Go,
+and OpenRouter is its last resort.
 
-| Seat | Primary (OpenCode Go) | Fallback (OpenRouter) |
+| Seat | Primary | Fallback |
 | --- | --- | --- |
 | Kimi | `opencode-go/kimi-k3.1-pro` | `openrouter/moonshotai/kimi-k3.1-pro` |
 | GLM | `opencode-go/glm-5.3` | `openrouter/z-ai/glm-5.3` |
-| Qwen | `opencode-go/qwen3.8-max` | `openrouter/qwen/qwen3.8-max-prime` |
-| DeepSeek | `opencode-go/deepseek-v4.1-flash` | `openrouter/deepseek/deepseek-v4.1-flash` |
+| Qwen | `opencode-go/qwen4-max` | `openrouter/qwen/qwen4-max` |
+| MiMo | `opencode-go/mimo-v2.6-pro` | `openrouter/xiaomi/mimo-v2.6-pro` |
+| DeepSeek | `opencode/deepseek-v4.1-flash-free` (Zen free) | `opencode-go/deepseek-v4.1-flash`, then `openrouter/deepseek/deepseek-v4.1-flash` |
 
-Run every seat on its primary. Retry that seat ONCE on its fallback when the
+The Zen free model is free for a limited time and may be withdrawn or
+region-blocked; a `ProviderModelNotFoundError` on it is a normal fallback trigger.
+Free-tier providers may retain prompts — the Disclosure rule applies with extra
+force to the DeepSeek seat.
+
+Run every seat on its primary. Retry that seat ONCE on its fallback (DeepSeek:
+once per step of its chain) when the
 primary fails before returning a result block for a provider reason: quota or
 usage limit exhausted, rate limit (429), auth failure, `ProviderModelNotFoundError`,
 or a provider/5xx error. Keep the failed attempt's stderr as
@@ -522,16 +573,19 @@ without the user's explicit approval. If OpenCode Go is exhausted for one seat,
 expect it for the others in the same run — fall back each one individually, but
 you may go straight to OpenRouter for the remaining seats and say so in the ledger.
 
-These IDs are pinned for reproducibility. `opencode models | grep -E
-'^(opencode-go|openrouter)/'` lists what opencode will accept; `curl -s
+These IDs are pinned DEFAULTS; each run resolves the latest per Model
+Resolution. `opencode models | grep -E
+'^(opencode|opencode-go|openrouter)/'` lists what opencode will accept; `curl -s
 https://openrouter.ai/api/v1/models` lists what OpenRouter serves. OpenCode Go
 models ship in opencode's catalog; the OpenRouter fallbacks must be registered in
 `~/.config/opencode/opencode.jsonc` under `provider.openrouter.models` because the
 cached catalog can lag OpenRouter's live one.
 
-Auth: `opencode auth list` must show OpenCode Go (primary) and OpenRouter
-(fallback). With only one of them, run every seat on that one and note it; with
-neither, skip the opencode seats and note it. Do not fail the run.
+Auth: `opencode auth list` must show OpenCode Go (primary), OpenRouter
+(fallback), and OpenCode Zen (`opencode`, for the DeepSeek free primary). With
+only some of them, run each seat on the first provider in its chain that is
+authed and note it; with none, skip the opencode seats and note it. Do not fail
+the run.
 
 Invocation — attach the packet with `--file=` (prompt read as file data, not
 spliced into the shell). The message positional MUST come before `--file`, which
@@ -705,7 +759,7 @@ voices. Weight a finding by what the panelist could independently see, not by ho
 many said it — and when the seats with source access disagree with the seats
 without it, that is not a split to average.
 
-**A degraded panel is not a consensus.** A two-seat panel and a seven-seat panel
+**A degraded panel is not a consensus.** A two-seat panel and an eight-seat panel
 produce identically confident prose. Say which one you ran.
 
 **A manufactured consensus is not a consensus.** Agreement produced after

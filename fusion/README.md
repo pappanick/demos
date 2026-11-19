@@ -7,18 +7,27 @@ results, instead of trusting one model alone. You are the **judge**; the panel i
 | --- | --- |
 | Claude Opus (`fusion-opus-panelist`) | Claude Code subagent |
 | Antigravity (`Gemini 4 Argon (High)`) | `agy` CLI |
-| Codex (`gpt-5.6-sol`) | `codex` CLI |
+| Codex (latest `gpt-*-sol`, default `gpt-6.2-sol`) | `codex` CLI |
 | Kimi (`kimi-k3.1-pro`) | `opencode run` → OpenCode Go, fallback OpenRouter `moonshotai/kimi-k3.1-pro` |
 | GLM (`glm-5.3`) | `opencode run` → OpenCode Go, fallback OpenRouter `z-ai/glm-5.3` |
-| Qwen (`qwen3.8-max`) | `opencode run` → OpenCode Go, fallback OpenRouter `qwen/qwen3.8-max-prime` |
-| DeepSeek (`deepseek-v4.1-flash`) | `opencode run` → OpenCode Go, fallback OpenRouter `deepseek/deepseek-v4.1-flash` |
+| Qwen (`qwen4-max`) | `opencode run` → OpenCode Go, fallback OpenRouter `qwen/qwen4-max` |
+| MiMo (`mimo-v2.6-pro`) | `opencode run` → OpenCode Go, fallback OpenRouter `xiaomi/mimo-v2.6-pro` |
+| DeepSeek (`deepseek-v4.1-flash-free`) | `opencode run` → OpenCode Zen free, fallback OpenCode Go `deepseek-v4.1-flash`, then OpenRouter `deepseek/deepseek-v4.1-flash` |
 
-Antigravity, Codex, Kimi, GLM, Qwen, and DeepSeek are all agentic CLIs with local
-file/worktree access, so they are equal members in every mode — including writing
-code in isolated worktrees during parallel execution. The four opencode seats are
-four distinct labs. Each runs on the OpenCode Go subscription first; when Go's
-quota, rate limit, or auth fails, that seat retries once on the same model via
-OpenRouter tokens, and the ledger records which provider it actually ran on.
+Antigravity, Codex, Kimi, GLM, Qwen, MiMo, and DeepSeek are all agentic CLIs with
+local file/worktree access, so they are equal members in every mode — including
+writing code in isolated worktrees during parallel execution. The five opencode
+seats are five distinct labs. Each runs on the OpenCode Go subscription first
+(DeepSeek: the free OpenCode Zen model first); when quota, rate limit, or auth
+fails, that seat retries on the same model via the next provider, and the ledger
+records which provider it actually ran on.
+
+**Always latest.** The model IDs above are pinned defaults. Every run resolves
+each seat to the newest model in its family and tier — OpenCode Go / Zen model
+lists for the opencode seats, `~/.codex/models_cache.json` for Codex, `agy models`
+for Antigravity — and reports any seat that has moved past its default. A tier
+never changes (a `-max` seat never becomes `-flash`). In the pi port, set
+`FUSION_RESOLVE_LATEST=0` to pin.
 
 The Claude Fable 5 seat is archived in [`archive/`](archive/README.md) and can
 be restored when the subscription covers it.
@@ -64,7 +73,7 @@ sets `disable-model-invocation: true`, DSH lists it as user-only: you invoke it 
 typing `/fusion` (or picking it from the `/` menu), and the model will not select
 it on its own. DSH's skill entry path is `/name`, not pi's `/skill:name`.
 
-Note that the four opencode seats shell out to the `pi` CLI: on a box with DSH but
+Note that the five opencode seats shell out to the `pi` CLI: on a box with DSH but
 no `pi`, they degrade to skips (agy and codex still run). That is a property of
 the shared seat script, not of DSH.
 
@@ -98,14 +107,17 @@ external seats to clear the quorum threshold; `review:` wants two as well.
 | Opus | nothing — ships with the plugin | 1 (but see above) |
 | Antigravity | [`agy`](https://antigravity.google) on `PATH` | 1 |
 | Codex | [`codex`](https://github.com/openai/codex) on `PATH` | 1 |
-| Kimi + GLM + Qwen + DeepSeek | [opencode](https://opencode.ai), **plus** OpenCode Go and/or OpenRouter auth, **and** the fallback registration below | 4 |
+| Kimi + GLM + Qwen + MiMo + DeepSeek | [opencode](https://opencode.ai), **plus** OpenCode Go / OpenCode Zen and/or OpenRouter auth, **and** the fallback registration below | 5 |
 
-### Enabling the Kimi, GLM, Qwen, and DeepSeek seats
+### Enabling the Kimi, GLM, Qwen, MiMo, and DeepSeek seats
 
 The primaries (`opencode-go/kimi-k3.1-pro`, `opencode-go/glm-5.3`,
-`opencode-go/qwen3.8-max`, `opencode-go/deepseek-v4.1-flash`) come from the
-[OpenCode Go](https://opencode.ai) subscription and need no config — just
-`opencode auth login` for OpenCode Go.
+`opencode-go/qwen4-max`, `opencode-go/mimo-v2.6-pro`) come from the
+[OpenCode Go](https://opencode.ai) subscription; DeepSeek runs first on the free
+OpenCode Zen model `opencode/deepseek-v4.1-flash-free`, then on
+`opencode-go/deepseek-v4.1-flash`. None need config — just `opencode auth login`
+for OpenCode Go and OpenCode Zen. The Zen free model is free for a limited time
+and free tiers may retain prompts; keep sensitive packets off that seat.
 
 The OpenRouter fallbacks must be registered, because opencode rejects models not
 in its config. Merge [`opencode/opencode.jsonc`](opencode/opencode.jsonc) into
@@ -119,7 +131,8 @@ your `~/.config/opencode/opencode.jsonc`:
       "models": {
         "moonshotai/kimi-k3.1-pro":     { "name": "Kimi K3.1 Pro (OpenRouter)" },
         "z-ai/glm-5.3":                 { "name": "GLM 5.3 (OpenRouter)" },
-        "qwen/qwen3.8-max-prime":       { "name": "Qwen3.8 Max Prime (OpenRouter)" },
+        "qwen/qwen4-max":               { "name": "Qwen4 Max (OpenRouter)" },
+        "xiaomi/mimo-v2.6-pro":         { "name": "MiMo V2.6 Pro (OpenRouter)" },
         "deepseek/deepseek-v4.1-flash": { "name": "DeepSeek V4.1 Flash (OpenRouter)" }
       }
     }
@@ -127,8 +140,9 @@ your `~/.config/opencode/opencode.jsonc`:
 }
 ```
 
-Then check `opencode auth list` shows OpenCode Go and OpenRouter. The model IDs
-are pinned for reproducibility. Falling back from Go to OpenRouter keeps the same
+Then check `opencode auth list` shows OpenCode Go, OpenCode Zen, and OpenRouter.
+When a seat resolves to a newer model than these pinned defaults, register its
+OpenRouter id too, or that seat has no fallback for the run. Falling back from Go to OpenRouter keeps the same
 model; if both fail, that panelist is skipped and noted in the ledger rather than
 silently swapped for a different model.
 
@@ -156,12 +170,12 @@ consensus:
 - **Round 1 is blind.** No panelist sees another's answer, or the ledger, or any
   judge deliberation. That is the only independent evidence sample.
 - **Agreement is not corroboration.** A finding counts only where the panelist
-  cites a file:line it read itself. Seven models reading one wrong sentence in the
-  packet is one error with seven voices.
+  cites a file:line it read itself. Eight models reading one wrong sentence in the
+  packet is one error with eight voices.
 - **Disagreement is resolved by evidence, not by vote.** Rebuttal rounds are
   bounded, and any position change must name the file:line that forced it — an
   unexplained flip is recorded as deference and the claim stays contested.
-- **A degraded panel is not a consensus.** Two seats and seven seats produce
+- **A degraded panel is not a consensus.** Two seats and eight seats produce
   equally confident prose, so the judge always reports which one it ran.
 
 ## Files

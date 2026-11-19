@@ -4,7 +4,7 @@
 # Usage:
 #   seat.sh <run-dir> <seat> <plan|review|write> [options]
 #
-# Seats: kimi glm qwen deepseek agy codex
+# Seats: kimi glm qwen mimo deepseek agy codex
 # Options:
 #   --cwd DIR        run the seat in DIR (writer worktrees). Default: $PWD
 #   --paste FILE     append FILE verbatim to the seat prompt (rebuttal rounds). Repeatable.
@@ -13,7 +13,13 @@
 #   --timeout SECS   wall-clock cap (default 300)
 #   --tag NAME       status/result label (default: seat name; use for duplicates like agy2)
 #
-# Env overrides: FUSION_AGY_MODEL, FUSION_CODEX_MODEL, FUSION_TIMEOUT
+# Env overrides: FUSION_AGY_MODEL, FUSION_CODEX_MODEL, FUSION_TIMEOUT,
+#   FUSION_RESOLVE_LATEST=0 (skip latest-model lookup; use the pinned defaults below)
+#
+# Model resolution: every opencode and codex seat runs on the NEWEST model in its
+# family and tier, looked up at call time (OpenCode Go / Zen model lists, the Codex
+# CLI's models_cache.json). The IDs below are pinned defaults used when the lookup
+# fails. Tier never changes (a -max seat never resolves to -flash).
 #
 # Output (under <run-dir>): prompts/<seat>.md, results/<seat>.md, results/<seat>.err,
 # results/<seat>.jsonl (pi seats), results/status.tsv (append-only).
@@ -91,13 +97,26 @@ record() { # status provider model block_bytes
 
 have_block() { grep -q '^PANELIST:' "$block_path" 2>/dev/null; }
 
-# ---------- opencode-go seats, run through pi ----------
-go_id=""; or_id=""
+# ---------- latest-model lookup ----------
+GO_MODELS_URL=https://opencode.ai/inference/go/v1/models
+ZEN_MODELS_URL=https://opencode.ai/zen/v1/models
+latest_id() { # <models-url> <id-regex> -> newest matching id on stdout, or nothing
+  [ "${FUSION_RESOLVE_LATEST:-1}" = 0 ] && return 0
+  curl -fsS --max-time 10 "$1" 2>/dev/null | jq -r '.data[]?.id // empty' 2>/dev/null \
+    | grep -E "$2" | sort -V | tail -1
+}
+
+# ---------- opencode seats, run through pi ----------
+# Chain per seat: [Zen free →] OpenCode Go (resolved latest) → OpenCode Go (pinned,
+# if different) → OpenRouter (same model). Pinned defaults are the IDs below.
+go_id=""; vendor=""; pat=""; free_id=""; free_pat=""
 case $seat in
-  kimi)     go_id=kimi-k3.1-pro;     or_id=moonshotai/kimi-k3.1-pro ;;
-  glm)      go_id=glm-5.3;           or_id=z-ai/glm-5.3 ;;
-  qwen)     go_id=qwen3.8-max;       or_id=qwen/qwen3.8-max-prime ;;
-  deepseek) go_id=deepseek-v4.1-flash; or_id=deepseek/deepseek-v4.1-flash ;;
+  kimi)     go_id=kimi-k3.1-pro;       vendor=moonshotai; pat='^kimi-k[0-9.]+-pro$' ;;
+  glm)      go_id=glm-5.3;             vendor=z-ai;       pat='^glm-[0-9.]+$' ;;
+  qwen)     go_id=qwen4-max;           vendor=qwen;       pat='^qwen[0-9.]+-max$' ;;
+  mimo)     go_id=mimo-v2.6-pro;       vendor=xiaomi;     pat='^mimo-v[0-9.]+-pro$' ;;
+  deepseek) go_id=deepseek-v4.1-flash; vendor=deepseek;   pat='^deepseek-v[0-9.]+-flash$'
+            free_id=deepseek-v4.1-flash-free; free_pat='^deepseek-v[0-9.]+-flash-free$' ;;
 esac
 
 run_pi() { # model out_marker
@@ -115,22 +134,36 @@ pi_model()    { jq -r 'select(.type=="message_end" and .message.role=="assistant
 pi_text()     { jq -rs '[.[] | select(.type=="message_end" and .message.role=="assistant") | .message.content[]? | select(.type=="text") | .text] | last // ""' "$jsonl_path" 2>/dev/null; }
 
 if [ -n "$go_id" ]; then
-  run_pi "opencode-go/$go_id"
-  rc=$?
-  provider=$(pi_provider); model=$(pi_model); pi_text >"$block_path"
+  pinned_go=$go_id
+  r=$(latest_id "$GO_MODELS_URL" "$pat"); [ -n "$r" ] && go_id=$r
+  if [ -n "$free_id" ]; then
+    r=$(latest_id "$ZEN_MODELS_URL" "$free_pat"); [ -n "$r" ] && free_id=$r
+  fi
 
-  if [ $rc -ne 0 ] || ! have_block; then
-    # one fallback attempt on the same model family via OpenRouter
-    cp "$err_path" "$run_dir/results/$tag.go.err" 2>/dev/null
-    : >"$err_path"
-    run_pi "openrouter/$or_id"
+  attempts=()
+  [ -n "$free_id" ] && attempts+=("opencode/$free_id")
+  attempts+=("opencode-go/$go_id")
+  [ "$go_id" != "$pinned_go" ] && attempts+=("opencode-go/$pinned_go")
+  attempts+=("openrouter/$vendor/$go_id")
+
+  rc=1; n=0
+  for m in "${attempts[@]}"; do
+    if [ $n -gt 0 ]; then
+      # keep each failed attempt's stderr auditable before retrying
+      cp "$err_path" "$run_dir/results/$tag.try$n.err" 2>/dev/null
+      : >"$err_path"
+    fi
+    run_pi "$m"
     rc=$?
     provider=$(pi_provider); model=$(pi_model); pi_text >"$block_path"
-  fi
+    n=$((n + 1))
+    # Done on a block; a timeout is a skip, never a fallback trigger.
+    { have_block || [ $rc -eq 124 ]; } && break
+  done
   # The opencode-go-fallback extension can reroute internally on a Go limit too,
   # so attribute by the provider that actually answered, not by what we asked for.
-  if [ "$provider" = "openrouter" ] && have_block; then
-    provider="openrouter(fallback)"
+  if have_block && { [ $n -gt 1 ] || [ "$provider" = "openrouter" ]; }; then
+    provider="${provider:-?}(fallback)"
   fi
 
   if [ $rc -eq 124 ]; then status="SKIPPED (TIMEOUT)"
@@ -170,12 +203,30 @@ fi
 
 # ---------- codex (ChatGPT subscription) ----------
 if [ "$seat" = "codex" ]; then
-  codex_model=${FUSION_CODEX_MODEL:-gpt-5.6-sol}
+  codex_pinned=gpt-6.2-sol
+  codex_model=${FUSION_CODEX_MODEL:-}
+  if [ -z "$codex_model" ] && [ "${FUSION_RESOLVE_LATEST:-1}" != 0 ]; then
+    codex_model=$(jq -r '.models[]?.slug // empty' "${CODEX_HOME:-$HOME/.codex}/models_cache.json" 2>/dev/null \
+      | grep -E '^gpt-[0-9.]+-sol$' | sort -V | tail -1)
+  fi
+  codex_model=${codex_model:-$codex_pinned}
   sandbox=read-only
   [ "$mode" = "write" ] && sandbox=workspace-write
-  ( cd "$cwd" && timeout "$timeout_s" codex exec -m "$codex_model" -s "$sandbox" \
-      --skip-git-repo-check --ephemeral - < "$prompt_path" ) >"$block_path" 2>>"$err_path"
+  run_codex() {
+    ( cd "$cwd" && timeout "$timeout_s" codex exec -m "$1" -s "$sandbox" \
+        --skip-git-repo-check --ephemeral - < "$prompt_path" ) >"$block_path" 2>>"$err_path"
+  }
+  run_codex "$codex_model"
   rc=$?
+  if [ $rc -ne 0 ] && [ $rc -ne 124 ] && ! have_block && [ "$codex_model" != "$codex_pinned" ] \
+     && [ -z "${FUSION_CODEX_MODEL:-}" ]; then
+    # resolved model rejected for this login: one retry on the pinned default
+    cp "$err_path" "$run_dir/results/$tag.try1.err" 2>/dev/null
+    : >"$err_path"
+    codex_model=$codex_pinned
+    run_codex "$codex_model"
+    rc=$?
+  fi
   provider="codex"; model=$codex_model
 
   if [ $rc -eq 124 ]; then status="SKIPPED (TIMEOUT)"
@@ -186,5 +237,5 @@ if [ "$seat" = "codex" ]; then
   [ "$status" = "returned" ] && exit 0 || exit 1
 fi
 
-echo "seat.sh: unknown seat '$seat' (use kimi|glm|qwen|deepseek|agy|codex)" >&2
+echo "seat.sh: unknown seat '$seat' (use kimi|glm|qwen|mimo|deepseek|agy|codex)" >&2
 exit 2

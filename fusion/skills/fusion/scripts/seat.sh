@@ -178,19 +178,33 @@ if [ "$seat" = "agy" ]; then
       | grep -E '^Gemini [0-9.]+ Neon \(High\)$' | sort -V | tail -1)
   fi
   agy_model=${agy_model:-$agy_pinned}
-  # Read-only modes: headless agy auto-denies tools, so the prompt must be self-contained.
+  # Read-only modes. agy has no hard read-only mode, and `--mode plan` is no
+  # substitute: under --disable-slash-commands agy ignores it ("has no effect"),
+  # and without that flag headless agy writes an implementation plan and asks for
+  # approval instead of answering. The guards that actually hold:
+  #   1. headless agy cannot prompt, so it auto-denies every write/edit tool
+  #      (unless a settings.json permissions.allow rule grants one — never add one);
+  #   2. --sandbox confines terminal commands;
+  #   3. it runs in an empty scratch dir outside the checkout, so no relative
+  #      path reaches the user's tree;
+  #   4. the prompt is self-contained and forbids tools.
   if [ "$mode" != "write" ]; then
     { printf 'Everything you need is inlined below. Do NOT use any tools: no shell commands, no file reads, no web fetches. Answer from the packet only; where you cannot verify a claim without a tool, say so.\n\n'
       cat "$prompt_path"; } >"$prompt_path.tmp" && mv "$prompt_path.tmp" "$prompt_path"
-    ( cd "$cwd" && timeout "$timeout_s" agy -p "$(cat "$prompt_path")" \
-        --model "$agy_model" --mode plan --sandbox --disable-slash-commands < /dev/null ) \
+    agy_cwd=$(mktemp -d "${TMPDIR:-/tmp}/fusion-agy.XXXXXX")
+    ( cd "$agy_cwd" && timeout "$timeout_s" agy -p "$(cat "$prompt_path")" \
+        --model "$agy_model" --sandbox --disable-slash-commands < /dev/null ) \
         >"$block_path" 2>>"$err_path"
+    rc=$?
+    # rmdir only succeeds on an empty dir: anything agy wrote stays for the judge.
+    rmdir "$agy_cwd" 2>/dev/null \
+      || printf 'fusion: agy wrote files in its scratch dir %s\n' "$agy_cwd" >>"$err_path"
   else
     ( cd "$cwd" && timeout "$timeout_s" agy -p "$(cat "$prompt_path")" \
         --model "$agy_model" --mode accept-edits --sandbox --disable-slash-commands < /dev/null ) \
         >"$block_path" 2>>"$err_path"
+    rc=$?
   fi
-  rc=$?
   provider="antigravity"; model=$agy_model
 
   if [ $rc -eq 124 ]; then status="SKIPPED (TIMEOUT)"

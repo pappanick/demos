@@ -43,7 +43,7 @@ timeouts, stderr capture, and provider attribution.
 | `qwen` | pi headless | `opencode-go/qwen4-max` → `openrouter/qwen/qwen4-max` |
 | `mimo` | pi headless | `opencode-go/mimo-v2.6-pro` → `openrouter/xiaomi/mimo-v2.6-pro` |
 | `deepseek` | pi headless | `opencode-go/deepseek-v4.1-flash` → `openrouter/deepseek/deepseek-v4.1-flash` |
-| `agy` | `agy` CLI | latest `Gemini * Neon (High)` (default `Gemini 4 Neon (High)`), plan mode, sandboxed |
+| `agy` | `agy` CLI | latest `Gemini * Neon (High)` (default `Gemini 4 Neon (High)`), sandboxed, tool-less, empty scratch cwd |
 | `codex` | `codex` CLI | latest `gpt-*-astra` (default `gpt-6.2-astra`), `-s read-only` |
 
 **Always latest.** The IDs above are pinned defaults. `seat.sh` resolves every
@@ -69,10 +69,14 @@ from the JSON event stream into `results/status.tsv`. The script walks the
 seat's chain if an attempt fails outright (never on a timeout), keeping each
 failed attempt's stderr as `results/<seat>.try<n>.err`.
 
-agy and codex are the subscription seats. agy has no hard read-only mode: in
-plan/review the script runs it in `--mode plan --sandbox` with a tool-less,
-self-contained prompt (headless agy auto-denies tools anyway), so its
-`PACKET-CHECK` will usually read `could not verify — no access`. That is the one
+agy and codex are the subscription seats. agy has no hard read-only mode, and
+its `--mode plan` is no substitute (a no-op beside `--disable-slash-commands`;
+without that flag it drafts an implementation plan instead of answering). In
+plan/review the script relies on what does hold: headless agy auto-denies every
+write tool because it cannot prompt, `--sandbox` confines its terminal, it runs
+in an empty scratch dir outside the checkout, and its prompt is self-contained
+and tool-less. So its `PACKET-CHECK` will usually read
+`could not verify — no access`. That is the one
 permitted asymmetry — it changes what agy can DO, not what it is GIVEN. agy is
 not a writer in `execute` modes unless the user asks for it explicitly.
 
@@ -201,8 +205,10 @@ new evidence that forced it.
 
 1. Pi seats in plan/review run with `--tools read,grep,find,ls` — no write tool,
    no shell, so no writes are possible. Codex runs `-s read-only`. agy runs
-   `--mode plan --sandbox` with a tool-less prompt. `seat.sh` does all of this;
-   do not bypass it.
+   headless (write tools auto-denied), `--sandbox`, from an empty scratch dir,
+   with a tool-less prompt; never add a `permissions.allow` write rule to agy's
+   `settings.json`, which would silently remove its only write guard. `seat.sh`
+   does all of this; do not bypass it.
 2. Access is not optional. A seat that cannot read the source cannot verify the
    packet and will reason from your characterization of it. Inline any artifact
    under ~50KB verbatim; for larger material point the seat at the repo it is

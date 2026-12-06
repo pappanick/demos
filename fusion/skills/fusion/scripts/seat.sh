@@ -50,6 +50,8 @@ while [ $# -gt 0 ]; do
     *) echo "seat.sh: unknown option $1" >&2; exit 2 ;;
   esac
 done
+# One spelling per tree (the unsafe-tree list below matches it exactly).
+cwd=$(cd "$cwd" 2>/dev/null && pwd -P) || { echo "seat.sh: no such dir: $cwd" >&2; exit 2; }
 
 # Per-seat default caps: codex is the slowest seat (observed ~190s on a trivial prompt).
 if [ -z "$timeout_s" ]; then
@@ -98,18 +100,131 @@ record() { # status provider model block_bytes
 
 have_block() { grep -q '^PANELIST:' "$block_path" 2>/dev/null; }
 
+# ---------- a writer's git metadata ----------
+# The runner commits a writer's branch itself, outside any sandbox, so whatever
+# git metadata the writer left is code that would run in the runner's git, or
+# later in the user's. The pi sandbox blocks .git writes; agy's and codex's
+# sandboxes may not. So the runner pins its git to the gitdir it found BEFORE
+# the run, compares that gitdir before and after, and checks the tree.
+seat_tmp=""; write_mark=""; git_dir=""; git_common=""; git_state_before=""; unsafe_git=""
+
+# git on a writer's tree, from outside the sandbox: never rediscovering the
+# repository through the tree's .git (the writer may have replaced it), with
+# hooks, fsmonitor, signing and submodule recursion off.
+wgit() {
+  [ -n "$git_dir" ] || return 1
+  git -C "$cwd" --git-dir="$git_dir" --work-tree="$cwd" \
+    -c core.hooksPath=/dev/null -c core.fsmonitor=false -c commit.gpgsign=false \
+    -c diff.ignoreSubmodules=all -c submodule.recurse=false "$@"
+}
+
+# What decides which repository git uses in $cwd and what it runs there: the
+# .git entry itself (type, and a gitdir pointer's content), then every config,
+# attributes and hooks file under the common gitdir (worktree gitdirs and
+# submodules live there too). No git calls: this runs after the writer, too.
+git_state() {
+  local e=$cwd/.git f
+  if [ -L "$e" ]; then printf 'link %s\n' "$(readlink "$e")"
+  elif [ -f "$e" ]; then printf 'file %s\n' "$(cat "$e")"
+  elif [ -d "$e" ]; then echo dir
+  else echo none; fi
+  [ -n "$git_common" ] || return 0
+  ( cd "$git_common" 2>/dev/null && find . -path ./objects -prune -o \
+      \( -name config -o -name config.worktree -o -path '*/hooks/*' -o -path '*/info/*' \) \
+      \( -type f -o -type l \) -print 2>/dev/null | LC_ALL=C sort \
+    | while IFS= read -r f; do printf '%s %s\n' "$(shasum <"$f" 2>&1)" "$f"; done )
+}
+
+seat_cleanup() {
+  [ -n "$write_mark" ] && rm -f -- "$write_mark"
+  [ -n "$seat_tmp" ] && fusion_sandbox_cleanup "$seat_tmp"
+}
+trap seat_cleanup EXIT
+
+# Flags stay up for the whole run: the next round's "before" would otherwise
+# take the planted state as its baseline. A flagged tree gets no git and no
+# writer; a flagged common gitdir (shared config or hooks changed) taints every
+# worktree of that repository. A human inspects, then removes the line.
+unsafe_trees=$run_dir/results/unsafe-trees.txt
+GITDIR_CHANGED=".git (the repository's pointer, config, attributes or hooks changed during the run)"
+refuse_if_flagged() { # <path>
+  [ -f "$unsafe_trees" ] && grep -qxF "$1" "$unsafe_trees" || return 0
+  printf 'fusion: %s was flagged for unsafe git metadata earlier in this run. Inspect it by hand, then remove its line from %s.\n' \
+    "$1" "$unsafe_trees" >>"$err_path"
+  record "SKIPPED (unsafe git metadata)" "" "" 0; exit 1
+}
+
+# Before a writer runs, while the tree is still the base: the start time, the
+# repository git finds here, and its state.
+if [ "$mode" = write ]; then
+  refuse_if_flagged "$cwd"
+  write_mark=$(mktemp "${TMPDIR:-/tmp}/fusion-mark.XXXXXX") || write_mark=""
+  git_dir=$(git -C "$cwd" rev-parse --absolute-git-dir 2>/dev/null) || git_dir=""
+  git_common=$(cd "$cwd" 2>/dev/null && c=$(git rev-parse --git-common-dir 2>/dev/null) \
+    && cd "$c" && pwd -P) || git_common=""
+  [ -n "$git_common" ] && refuse_if_flagged "$git_common"
+  git_state_before=$(git_state)
+fi
+
+# Git metadata a writer left in its tree, one path per line; empty means safe
+# to commit. git runs a repository's config and hooks whenever anyone runs git
+# inside it, so each of these is code waiting to run outside the sandbox:
+#   - any change to the .git entry or to config, attributes or hooks under the
+#     gitdir. Checked first: nothing else here may run git on such a tree;
+#   - a .git below the top (a nested repository), in any letter case, as APFS
+#     ignores case. A linked (fusion) worktree is fresh from the base commit, so
+#     every one there is the writer's; in a main checkout, any whose entry or
+#     contents were created or changed during the run (ctime, which `touch`
+#     cannot backdate);
+#   - a bare-repo layout (HEAD beside objects/ and refs/, any case) that is not
+#     exactly as the base commit has it: untracked, ignored, or modified,
+#     whenever it was planted (an earlier round in the same worktree counts).
+writer_git_suspects() {
+  [ -n "$write_mark" ] || { echo "(no start marker: cannot vouch for the tree)"; return; }
+  if [ "$(git_state)" != "$git_state_before" ]; then
+    echo "$GITDIR_CHANGED"; return
+  fi
+  local since=(-cnewer "$write_mark") p d
+  case $git_state_before in file\ *) since=() ;; esac
+  ( cd "$cwd" && find . -path ./.git -prune \
+      -o \( -iname .git -o -ipath '*/.git/*' \) ${since[@]+"${since[@]}"} -print \
+      -o -iname HEAD -print 2>/dev/null ) \
+  | while IFS= read -r p; do
+      p=${p#./}
+      case $(printf '%s' "$p" | tr '[:upper:]' '[:lower:]') in
+        .git|*/.git|.git/*|*/.git/*)   # report the repository, not each file in it
+          printf '%s\n' "$p" | sed -E 's#^((.*/)?\.[gG][iI][tT])(/.*)?$#\1#' ;;
+        head|*/head)
+          d=$(dirname "$p")
+          [ -d "$cwd/$d/objects" ] && [ -d "$cwd/$d/refs" ] || continue
+          if [ -z "$git_dir" ] \
+             || [ -n "$(wgit status --porcelain --untracked-files=all --ignored=matching -- "$d" 2>/dev/null)" ]; then
+            printf '%s\n' "$d"
+          fi ;;
+      esac
+    done | sort -u
+}
+
 # A parallel writer works on a fusion/<run>/<seat> branch but may not touch .git
 # (hooks and config there run code later, outside any sandbox). So the runner
-# commits its output itself — outside the sandbox, with hooks and fsmonitor
-# off, so nothing the writer planted in the worktree runs here either.
+# commits its output itself (wgit) and refuses to commit at all if the writer
+# left git metadata behind.
 commit_writer_branch() {
   [ "$mode" = write ] || return 0
-  local g=(git -C "$cwd" -c core.hooksPath=/dev/null -c core.fsmonitor=false) branch
-  branch=$("${g[@]}" symbolic-ref --short -q HEAD 2>/dev/null) || return 0
+  local branch bad
+  bad=$(writer_git_suspects)
+  if [ -n "$bad" ]; then
+    printf 'fusion: NOT committing: the writer left git metadata that git would execute. Inspect by hand before running git in %s:\n%s\n' \
+      "$cwd" "$bad" >>"$err_path"
+    printf '%s\n' "$cwd" >>"$unsafe_trees"
+    case $bad in "$GITDIR_CHANGED"*) [ -n "$git_common" ] && printf '%s\n' "$git_common" >>"$unsafe_trees" ;; esac
+    unsafe_git=1; return 0
+  fi
+  branch=$(wgit symbolic-ref --short -q HEAD 2>/dev/null) || return 0
   case $branch in fusion/*) ;; *) return 0 ;; esac
-  [ -n "$("${g[@]}" status --porcelain 2>/dev/null)" ] || return 0
-  if "${g[@]}" add -A && "${g[@]}" commit -q --no-verify -m "fusion: $tag writer output"; then
-    printf 'fusion: committed %s on %s\n' "$("${g[@]}" rev-parse --short HEAD)" "$branch" >>"$err_path"
+  [ -n "$(wgit status --porcelain --ignore-submodules=all 2>/dev/null)" ] || return 0
+  if wgit add -A && wgit commit -q --no-verify -m "fusion: $tag writer output"; then
+    printf 'fusion: committed %s on %s\n' "$(wgit rev-parse --short HEAD)" "$branch" >>"$err_path"
   else
     printf 'fusion: could not commit the writer output on %s\n' "$branch" >>"$err_path"
   fi
@@ -155,7 +270,6 @@ elif [ "$mode" != "write" ]; then
 elif fusion_sandbox_available; then
   seat_tmp=$(mktemp -d "${TMPDIR:-/tmp}/fusion-seat.XXXXXX") \
     || { record "SKIPPED (no temp dir)" "" "" 0; exit 1; }
-  trap 'fusion_sandbox_cleanup "$seat_tmp"' EXIT
   if ! sb_profile=$(fusion_sandbox_profile "$cwd" "$seat_tmp" 2>>"$err_path"); then
     record "SKIPPED (sandbox refused $cwd)" "" "" 0; exit 1
   fi
@@ -232,6 +346,7 @@ if [ -n "$go_id" ]; then
   commit_writer_branch
 
   if [ $rc -eq 124 ]; then status="SKIPPED (TIMEOUT)"
+  elif [ -n "$unsafe_git" ]; then status="SKIPPED (unsafe git metadata)"
   elif have_block; then status="returned"
   elif [ $rc -ne 0 ]; then status="SKIPPED (exit $rc)"
   else status="SKIPPED (no block)"; fi
@@ -280,6 +395,7 @@ if [ "$seat" = "agy" ]; then
   commit_writer_branch
 
   if [ $rc -eq 124 ]; then status="SKIPPED (TIMEOUT)"
+  elif [ -n "$unsafe_git" ]; then status="SKIPPED (unsafe git metadata)"
   elif have_block; then status="returned"
   elif [ $rc -ne 0 ]; then status="SKIPPED (exit $rc)"
   elif grep -qi 'no output produced' "$err_path" "$block_path"; then status="SKIPPED (no tool access)"
@@ -318,6 +434,7 @@ if [ "$seat" = "codex" ]; then
   commit_writer_branch
 
   if [ $rc -eq 124 ]; then status="SKIPPED (TIMEOUT)"
+  elif [ -n "$unsafe_git" ]; then status="SKIPPED (unsafe git metadata)"
   elif have_block; then status="returned"
   elif [ $rc -ne 0 ]; then status="SKIPPED (exit $rc)"
   else status="SKIPPED (no block)"; fi

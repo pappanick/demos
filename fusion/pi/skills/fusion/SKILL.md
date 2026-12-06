@@ -286,7 +286,14 @@ Apple Events), or reach local unix sockets (ssh-agent, Docker) or the user's
 terminals. Nothing it writes can run later, outside the sandbox. Because it
 cannot touch `.git`, the runner commits a `fusion/<run>/<seat>` branch for it
 afterwards, hooks off; in a main checkout the judge owns the diff as before.
-The sandbox refuses a `--cwd` of `/`, `$HOME`, or any parent of
+Before committing, for every writer (agy and codex too), the runner pins its
+git to the gitdir it found before the run and looks for git metadata the writer
+left: a changed `.git` entry or gitdir config, attributes or hooks, a nested
+`.git`, or a bare-repo layout. If it finds any, it commits nothing, records
+`SKIPPED (unsafe git metadata)`, and lists the tree (for a gitdir change, the
+whole repository) in `results/unsafe-trees.txt`; `seat.sh` then refuses every
+writer there for the rest of the run. Run no git command in that tree until a
+human has looked, then remove its line. The sandbox refuses a `--cwd` of `/`, `$HOME`, or any parent of
 `$HOME`. Where no sandbox exists (Linux, or `FUSION_SANDBOX=0`) the writer gets
 `read,grep,find,ls,edit,write` and no shell. Add paths a writer may not read
 with `FUSION_SANDBOX_EXTRA_SECRETS=path:path`. Inspect the policy with

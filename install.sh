@@ -161,7 +161,9 @@ for manifest in "${srcs[@]}"; do
   fi
 
   if [ "$mode" = copy ]; then
-    cp -R "$src" "$target" && say "copied $target"
+    # -L: harness skill dirs (and their scripts/) are relative symlinks into the
+    # canonical skill; a plain -R would copy links that dangle outside the repo.
+    cp -RL "$src" "$target" && say "copied $target"
   else
     ln -s "$src" "$target" && say "linked $target"
   fi

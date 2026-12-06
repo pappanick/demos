@@ -39,8 +39,10 @@ PLUGIN_README = ROOT / "fusion" / "README.md"
 # panelists differently, so the prose cannot be shared). The model IDs and the
 # scripts the instructions invoke must still agree with the Claude variant.
 PI_SKILL = ROOT / "fusion" / "pi" / "skills" / "fusion" / "SKILL.md"
-PI_SCRIPTS = ROOT / "fusion" / "pi" / "skills" / "fusion" / "scripts"
-PI_SCRIPT_FILES = ("seat.sh", "panel.sh")
+# One seat runner for every harness: it lives in the canonical skill dir and the
+# other harness dirs reach it through symlinks.
+SCRIPTS = ROOT / "fusion" / "skills" / "fusion" / "scripts"
+SCRIPT_FILES = ("seat.sh", "panel.sh")
 INSTALLER = ROOT / "install.sh"
 # Harnesses install.sh knows how to link into. Adding <plugin>/<harness>/skills/
 # without teaching the installer about the harness silently ships dead weight.
@@ -228,12 +230,16 @@ def main():
         check("scripts/seat.sh" in pi_text and "scripts/panel.sh" in pi_text,
               "pi SKILL.md does not reference scripts/seat.sh and scripts/panel.sh")
 
-    for name in PI_SCRIPT_FILES:
-        script = PI_SCRIPTS / name
-        check(script.exists(),
-              f"missing fusion/pi/skills/fusion/scripts/{name} — the pi SKILL.md invokes it")
-        check(script.exists() and os.access(script, os.X_OK),
-              f"fusion/pi/skills/fusion/scripts/{name} is not executable")
+    for name in SCRIPT_FILES:
+        script = SCRIPTS / name
+        rel = script.relative_to(ROOT)
+        check(script.exists(), f"missing {rel} — the skill invokes it")
+        check(script.exists() and os.access(script, os.X_OK), f"{rel} is not executable")
+        # Every harness skill dir must reach the SAME runner, not a stale copy.
+        for manifest in sorted((ROOT / "fusion").glob("*/skills/*/SKILL.md")):
+            linked = manifest.parent / "scripts" / name
+            check(linked.exists() and linked.resolve() == script.resolve(),
+                  f"{linked.relative_to(ROOT)} does not resolve to {rel}")
 
     # --- installer covers every harness directory that ships skills ---
     check(INSTALLER.exists(), "missing install.sh — other harnesses cannot install skills")

@@ -98,6 +98,25 @@ record() { # status provider model block_bytes
 
 have_block() { grep -q '^PANELIST:' "$block_path" 2>/dev/null; }
 
+# A parallel writer works on a fusion/<run>/<seat> branch but may not touch .git
+# (hooks and config there run code later, outside any sandbox). So the runner
+# commits its output itself — outside the sandbox, with hooks and fsmonitor
+# off, so nothing the writer planted in the worktree runs here either.
+commit_writer_branch() {
+  [ "$mode" = write ] || return 0
+  local g=(git -C "$cwd" -c core.hooksPath=/dev/null -c core.fsmonitor=false) branch
+  branch=$("${g[@]}" symbolic-ref --short -q HEAD 2>/dev/null) || return 0
+  case $branch in fusion/*) ;; *) return 0 ;; esac
+  [ -n "$("${g[@]}" status --porcelain 2>/dev/null)" ] || return 0
+  if "${g[@]}" add -A && "${g[@]}" commit -q --no-verify -m "fusion: $tag writer output"; then
+    printf 'fusion: committed %s on %s\n' "$("${g[@]}" rev-parse --short HEAD)" "$branch" >>"$err_path"
+  else
+    printf 'fusion: could not commit the writer output on %s\n' "$branch" >>"$err_path"
+  fi
+}
+
+WRITER_NOTE="Do not run git commit and do not touch .git; the runner commits your worktree changes after you return."
+
 # ---------- latest-model lookup ----------
 GO_MODELS_URL=https://opencode.ai/inference/go/v1/models
 latest_id() { # <models-url> <id-regex> -> newest matching id on stdout, or nothing
@@ -118,13 +137,60 @@ case $seat in
   deepseek) go_id=deepseek-v4.1-flash; vendor=deepseek;   pat='^deepseek-v[0-9.]+-flash$' ;;
 esac
 
-run_pi() { # model out_marker
+# Containment for pi seats.
+# - Every seat: --no-mcp, because MCP tools survive a --tools allowlist, and
+#   --no-skills, because a seat that loads skills could load fusion itself.
+# - plan/review: read,grep,find,ls only — no write tool, no shell.
+# - write: the default tools (shell included, so the writer can run tests) inside
+#   a sandbox-exec profile that lets it write only its worktree (never .git) and
+#   a private temp dir that also holds its build caches (sandbox.sh). The runner
+#   commits its branch afterwards (commit_writer_branch).
+#   Where no sandbox is available the shell tool is dropped instead.
+. "$(dirname "${BASH_SOURCE[0]}")/sandbox.sh"
+pi_tools=(); pi_wrap=()
+if [ -z "$go_id" ]; then
+  :  # not a pi seat
+elif [ "$mode" != "write" ]; then
+  pi_tools=(--tools read,grep,find,ls)
+elif fusion_sandbox_available; then
+  seat_tmp=$(mktemp -d "${TMPDIR:-/tmp}/fusion-seat.XXXXXX") \
+    || { record "SKIPPED (no temp dir)" "" "" 0; exit 1; }
+  trap 'fusion_sandbox_cleanup "$seat_tmp"' EXIT
+  if ! sb_profile=$(fusion_sandbox_profile "$cwd" "$seat_tmp" 2>>"$err_path"); then
+    record "SKIPPED (sandbox refused $cwd)" "" "" 0; exit 1
+  fi
+  # pi takes lock files beside its settings and credentials even to read them,
+  # but ~/.pi must stay unwritable (an extension planted there runs on pi's next
+  # start). So the writer gets a throwaway agent dir holding only what a seat
+  # needs, and only the API keys it can use: no OAuth tokens, nothing else to
+  # steal, nothing whose refresh could rotate the user's real login.
+  pi_home=${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}
+  pi_agent=$seat_tmp/pi-agent
+  mkdir -p "$pi_agent"
+  for f in settings.json models-store.json models.json AGENTS.md; do
+    [ -f "$pi_home/$f" ] && cp -p "$pi_home/$f" "$pi_agent/$f"
+  done
+  ( umask 077
+    jq '{"opencode-go": .["opencode-go"], "openrouter": .openrouter}
+        | with_entries(select(.value.type? == "api_key"))' "$pi_home/auth.json" \
+      >"$pi_agent/auth.json" 2>>"$err_path" ) \
+    || { record "SKIPPED (no pi credentials)" "" "" 0; exit 1; }
+  pi_wrap=(env "PI_CODING_AGENT_DIR=$pi_agent")
+  while IFS= read -r w; do pi_wrap+=("$w"); done < <(fusion_sandbox_env "$seat_tmp")
+  pi_wrap+=(sandbox-exec -p "$sb_profile")
+else
+  pi_tools=(--tools read,grep,find,ls,edit,write)
+  echo "fusion: no sandbox on this host; writer runs without a shell tool" >>"$err_path"
+fi
+
+pi_sys="You are one panelist in a Fusion panel. Return exactly one FUSION RESULT BLOCK in the format the prompt requires; never act as the judge."
+[ "$mode" = write ] && pi_sys="$pi_sys $WRITER_NOTE"
+
+run_pi() { # model
   local m=$1
-  local ro=()
-  [ "$mode" != "write" ] && ro=(--tools read,grep,find,ls)
-  ( cd "$cwd" && timeout "$timeout_s" pi --mode json -p --no-session \
-      --model "$m" "${ro[@]}" \
-      --append-system-prompt "You are one panelist in a Fusion panel. Return exactly one FUSION RESULT BLOCK in the format the prompt requires; never act as the judge." \
+  ( cd "$cwd" && timeout "$timeout_s" ${pi_wrap[@]+"${pi_wrap[@]}"} pi --mode json -p --no-session \
+      --model "$m" --no-mcp --no-skills ${pi_tools[@]+"${pi_tools[@]}"} \
+      --append-system-prompt "$pi_sys" \
       "$(cat "$prompt_path")" ) >"$jsonl_path" 2>>"$err_path"
 }
 
@@ -159,6 +225,7 @@ if [ -n "$go_id" ]; then
   if have_block && { [ $n -gt 1 ] || [ "$provider" = "openrouter" ]; }; then
     provider="${provider:-?}(fallback)"
   fi
+  commit_writer_branch
 
   if [ $rc -eq 124 ]; then status="SKIPPED (TIMEOUT)"
   elif have_block; then status="returned"
@@ -206,6 +273,7 @@ if [ "$seat" = "agy" ]; then
     rc=$?
   fi
   provider="antigravity"; model=$agy_model
+  commit_writer_branch
 
   if [ $rc -eq 124 ]; then status="SKIPPED (TIMEOUT)"
   elif have_block; then status="returned"
@@ -243,6 +311,7 @@ if [ "$seat" = "codex" ]; then
     rc=$?
   fi
   provider="codex"; model=$codex_model
+  commit_writer_branch
 
   if [ $rc -eq 124 ]; then status="SKIPPED (TIMEOUT)"
   elif have_block; then status="returned"

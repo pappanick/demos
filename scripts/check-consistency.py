@@ -42,7 +42,7 @@ PI_SKILL = ROOT / "fusion" / "pi" / "skills" / "fusion" / "SKILL.md"
 # One seat runner for every harness: it lives in the canonical skill dir and the
 # other harness dirs reach it through symlinks.
 SCRIPTS = ROOT / "fusion" / "skills" / "fusion" / "scripts"
-SCRIPT_FILES = ("seat.sh", "panel.sh")
+SCRIPT_FILES = ("seat.sh", "panel.sh", "sandbox.sh")
 INSTALLER = ROOT / "install.sh"
 # Harnesses install.sh knows how to link into. Adding <plugin>/<harness>/skills/
 # without teaching the installer about the harness silently ships dead weight.

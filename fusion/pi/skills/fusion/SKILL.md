@@ -204,7 +204,9 @@ new evidence that forced it.
 "Do not edit files" is an instruction, not a guard.
 
 1. Pi seats in plan/review run with `--tools read,grep,find,ls` — no write tool,
-   no shell, so no writes are possible. Codex runs `-s read-only`. agy runs
+   no shell, so no writes are possible — plus `--no-mcp` (MCP tools would
+   survive the allowlist) and `--no-skills` (a seat must not load skills,
+   fusion included). Codex runs `-s read-only`. agy runs
    headless (write tools auto-denied), `--sandbox`, from an empty scratch dir,
    with a tool-less prompt; never add a `permissions.allow` write rule to agy's
    `settings.json`, which would silently remove its only write guard. `seat.sh`
@@ -273,7 +275,18 @@ Only one writer: the judge (you), or one seat run with mode `write`.
 
 A CLI writer runs as
 `seat.sh <run-dir> <seat> write --cwd <checkout>` (codex gets
-`workspace-write`; pi seats get their default tools).
+`workspace-write`). A pi writer keeps its shell so it can run tests, but on macOS
+it runs inside `sandbox-exec` (`scripts/sandbox.sh`). It can write only its
+`--cwd` (never `.git` inside it) and a private temp dir that also holds its
+build caches and a throwaway pi agent dir with just the API keys it needs. It
+cannot write agent config (`~/.claude`, `~/.pi`) or shared caches, and cannot
+read credential stores or the Keychain. Nothing it writes can run later, outside
+the sandbox. Because it cannot touch `.git`, the runner commits a
+`fusion/<run>/<seat>` branch for it afterwards, hooks off; in a main checkout the
+judge owns the diff as before. The sandbox refuses a `--cwd` of `/`, `$HOME`, or
+any parent of `$HOME`. Where no sandbox exists (Linux, or `FUSION_SANDBOX=0`) the
+writer gets `read,grep,find,ls,edit,write` and no shell. Inspect the policy with
+`scripts/sandbox.sh profile <dir>`; test it with `scripts/sandbox.sh run <dir> -- <cmd>`.
 
 ### Execute Parallel
 

@@ -211,8 +211,9 @@ if [ -n "$go_id" ]; then
   rc=1; n=0
   for m in "${attempts[@]}"; do
     if [ $n -gt 0 ]; then
-      # keep each failed attempt's stderr auditable before retrying
-      cp "$err_path" "$run_dir/results/$tag.try$n.err" 2>/dev/null
+      # keep each failed attempt's stderr and event stream auditable before retrying
+      cp "$err_path" "$out_dir/$tag.try$n.err" 2>/dev/null
+      cp "$jsonl_path" "$out_dir/$tag.try$n.jsonl" 2>/dev/null
       : >"$err_path"
     fi
     run_pi "$m"

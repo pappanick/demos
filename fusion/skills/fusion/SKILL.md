@@ -1,5 +1,5 @@
 ---
-description: Run a local Fusion-style panel using Claude, Antigravity (agy/Gemini), and Codex subscriptions plus opencode models (Kimi, GLM, Qwen, MiMo — OpenCode Go first, OpenRouter fallback; DeepSeek — OpenCode Zen free tier first) for planning, execution, and review.
+description: Run a local Fusion-style panel using Claude, Antigravity (agy/Gemini), and Codex subscriptions plus opencode models (Kimi, GLM, Qwen, MiMo, DeepSeek — OpenCode Go first, OpenRouter fallback) for planning, execution, and review.
 disable-model-invocation: true
 ---
 
@@ -32,11 +32,10 @@ If unclear, choose `plan` for decisions and `review` for existing diffs.
 - GLM — `opencode run --model opencode-go/glm-5.3`
 - Qwen — `opencode run --model opencode-go/qwen4-max`
 - MiMo (Xiaomi) — `opencode run --model opencode-go/mimo-v2.6-pro`
-- DeepSeek — `opencode run --model opencode/deepseek-v4.1-flash-free` (OpenCode Zen free tier)
+- DeepSeek — `opencode run --model opencode-go/deepseek-v4.1-flash`
 
 The opencode seats run on the OpenCode Go subscription first and fall back to
-OpenRouter per seat; DeepSeek runs on the OpenCode Zen free model first (see
-opencode Panelists).
+OpenRouter per seat (see opencode Panelists). No seat runs on a free tier.
 
 ### Model Resolution (always latest)
 
@@ -52,7 +51,7 @@ resolve each seat once:
 | GLM | newest `glm-<ver>` (not `-flash`) | OpenCode Go list |
 | Qwen | newest `qwen*-max` | OpenCode Go list |
 | MiMo | newest `mimo-*-pro` | OpenCode Go list |
-| DeepSeek | newest `deepseek-*-flash-free` | OpenCode Zen list (`opencode models opencode`) |
+| DeepSeek | newest `deepseek-*-flash` | OpenCode Go list |
 
 OpenCode Go list: `opencode models opencode-go`, or
 `curl -s https://opencode.ai/inference/go/v1/models`. Codex example:
@@ -184,7 +183,7 @@ full contents, not an excerpt. Excerpts are for supporting files. A panelist
 given an excerpt reasons from your selection of it.
 
 **Disclosure.** Every external panelist ships the packet to a remote provider
-(Google, OpenAI, OpenCode Go, OpenCode Zen, OpenRouter). Read-only protects writes, not confidentiality.
+(Google, OpenAI, OpenCode Go, OpenRouter). Read-only protects writes, not confidentiality.
 Include only what the task needs. Never send `.env` files, credentials, tokens,
 private keys, personal data, or unrelated repository content. If sensitive
 material is genuinely necessary, get explicit user approval first.
@@ -529,9 +528,9 @@ full panelists in every mode, equal to agy and Codex.
 
 **Provider order: OpenCode Go first, OpenRouter fallback.** Each seat has a
 primary model on the OpenCode Go subscription and the same model on OpenRouter
-(pay-per-token) as its fallback. DeepSeek is the exception: its primary is the
-OpenCode Zen FREE model, its first fallback is the same model on OpenCode Go,
-and OpenRouter is its last resort.
+(pay-per-token) as its fallback. No seat uses a free tier: free model variants
+(e.g. `*-free` IDs on OpenCode Zen) can vanish without notice and may retain
+prompts.
 
 | Seat | Primary | Fallback |
 | --- | --- | --- |
@@ -539,15 +538,9 @@ and OpenRouter is its last resort.
 | GLM | `opencode-go/glm-5.3` | `openrouter/z-ai/glm-5.3` |
 | Qwen | `opencode-go/qwen4-max` | `openrouter/qwen/qwen4-max` |
 | MiMo | `opencode-go/mimo-v2.6-pro` | `openrouter/xiaomi/mimo-v2.6-pro` |
-| DeepSeek | `opencode/deepseek-v4.1-flash-free` (Zen free) | `opencode-go/deepseek-v4.1-flash`, then `openrouter/deepseek/deepseek-v4.1-flash` |
+| DeepSeek | `opencode-go/deepseek-v4.1-flash` | `openrouter/deepseek/deepseek-v4.1-flash` |
 
-The Zen free model is free for a limited time and may be withdrawn or
-region-blocked; a `ProviderModelNotFoundError` on it is a normal fallback trigger.
-Free-tier providers may retain prompts — the Disclosure rule applies with extra
-force to the DeepSeek seat.
-
-Run every seat on its primary. Retry that seat ONCE on its fallback (DeepSeek:
-once per step of its chain) when the
+Run every seat on its primary. Retry that seat ONCE on its fallback when the
 primary fails before returning a result block for a provider reason: quota or
 usage limit exhausted, rate limit (429), auth failure, `ProviderModelNotFoundError`,
 or a provider/5xx error. Keep the failed attempt's stderr as
@@ -575,15 +568,14 @@ you may go straight to OpenRouter for the remaining seats and say so in the ledg
 
 These IDs are pinned DEFAULTS; each run resolves the latest per Model
 Resolution. `opencode models | grep -E
-'^(opencode|opencode-go|openrouter)/'` lists what opencode will accept; `curl -s
+'^(opencode-go|openrouter)/'` lists what opencode will accept; `curl -s
 https://openrouter.ai/api/v1/models` lists what OpenRouter serves. OpenCode Go
 models ship in opencode's catalog; the OpenRouter fallbacks must be registered in
 `~/.config/opencode/opencode.jsonc` under `provider.openrouter.models` because the
 cached catalog can lag OpenRouter's live one.
 
-Auth: `opencode auth list` must show OpenCode Go (primary), OpenRouter
-(fallback), and OpenCode Zen (`opencode`, for the DeepSeek free primary). With
-only some of them, run each seat on the first provider in its chain that is
+Auth: `opencode auth list` must show OpenCode Go (primary) and OpenRouter
+(fallback). With only one of them, run each seat on the first provider in its chain that is
 authed and note it; with none, skip the opencode seats and note it. Do not fail
 the run.
 

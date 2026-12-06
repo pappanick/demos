@@ -1,8 +1,7 @@
 // Merge into ~/.config/opencode/opencode.jsonc — these are the OpenRouter FALLBACK
 // models for the Kimi, GLM, Qwen, MiMo, and DeepSeek seats. The primaries run on
-// the OpenCode Go subscription (opencode-go/*) — or, for DeepSeek, the OpenCode Zen
-// free model (opencode/deepseek-v4.1-flash-free) — which ship in opencode's catalog
-// and need no registration. OpenRouter entries must be registered explicitly
+// the OpenCode Go subscription (opencode-go/*), which ships in opencode's catalog
+// and needs no registration. OpenRouter entries must be registered explicitly
 // because opencode's cached catalog may lag OpenRouter's live one.
 // Model IDs are pinned to match fusion/skills/fusion/SKILL.md; CI asserts they agree.
 {

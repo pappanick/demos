@@ -1,6 +1,6 @@
 ---
 name: fusion
-description: "Run a local Fusion panel (Kimi, GLM, Qwen, MiMo on OpenCode Go with OpenRouter fallback per seat, DeepSeek on the free OpenCode Zen model first, each auto-resolved to its family's latest model, plus Antigravity/Gemini via agy and Codex) with this session as judge. Does planning, harsh review, and serial or parallel execution, adjudicated by bounded evidence-gated consensus rounds. Invoked explicitly with a mode prefix."
+description: "Run a local Fusion panel (Kimi, GLM, Qwen, MiMo, DeepSeek on OpenCode Go with OpenRouter fallback per seat, each auto-resolved to its family's latest model, plus Antigravity/Gemini via agy and Codex) with this session as judge. Does planning, harsh review, and serial or parallel execution, adjudicated by bounded evidence-gated consensus rounds. Invoked explicitly with a mode prefix."
 disable-model-invocation: true
 license: MIT
 metadata:
@@ -42,13 +42,13 @@ timeouts, stderr capture, and provider attribution.
 | `glm` | pi headless | `opencode-go/glm-5.3` → `openrouter/z-ai/glm-5.3` |
 | `qwen` | pi headless | `opencode-go/qwen4-max` → `openrouter/qwen/qwen4-max` |
 | `mimo` | pi headless | `opencode-go/mimo-v2.6-pro` → `openrouter/xiaomi/mimo-v2.6-pro` |
-| `deepseek` | pi headless | `opencode/deepseek-v4.1-flash-free` (Zen free) → `opencode-go/deepseek-v4.1-flash` → `openrouter/deepseek/deepseek-v4.1-flash` |
+| `deepseek` | pi headless | `opencode-go/deepseek-v4.1-flash` → `openrouter/deepseek/deepseek-v4.1-flash` |
 | `agy` | `agy` CLI | `Gemini 4 Argon (High)`, plan mode, sandboxed |
 | `codex` | `codex` CLI | latest `gpt-*-sol` (default `gpt-6.2-sol`), `-s read-only` |
 
 **Always latest.** The IDs above are pinned defaults. `seat.sh` resolves every
-opencode seat to the newest model in its family and tier at call time (OpenCode
-Go / Zen public model lists) and Codex to the highest `gpt-*-sol` in
+opencode seat to the newest model in its family and tier at call time (the
+OpenCode Go public model list) and Codex to the highest `gpt-*-sol` in
 `~/.codex/models_cache.json`; if the resolved model fails for a provider reason it
 retries the pinned default, then OpenRouter. Tier never changes (a `-max` seat
 never resolves to `-flash`). agy has no machine-readable list: run `agy models`
@@ -56,9 +56,10 @@ at run start and export `FUSION_AGY_MODEL` if a newer flagship Gemini exists.
 `FUSION_RESOLVE_LATEST=0` pins everything. Report the resolved models from
 `results/status.tsv`, and tell the user when one is newer than its pinned default.
 
-The DeepSeek primary is OpenCode Zen's free model — free for a limited time, it
-may be withdrawn or region-blocked (the chain falls through), and free tiers may
-retain prompts, so the Disclosure rule applies with extra force to that seat.
+**No free tiers.** Every seat runs on a paid subscription or paid API route
+(OpenCode Go, OpenRouter, Antigravity, ChatGPT). Free model variants (e.g. a
+`*-free` ID on OpenCode Zen) may be withdrawn without notice and may retain
+prompts; never add one to a seat's chain.
 
 Pi seats are their own agentic sessions (`pi --mode json -p --no-session`), so the
 opencode-go → OpenRouter fallback runs through the installed
@@ -126,7 +127,7 @@ are for supporting files only. A seat given an excerpt reasons from your
 selection of it.
 
 **Disclosure.** Every seat ships the packet to a remote provider (OpenCode Go,
-OpenCode Zen, OpenRouter, Google, OpenAI). Read-only protects writes, not confidentiality.
+OpenRouter, Google, OpenAI). Read-only protects writes, not confidentiality.
 Include only what the task needs; never send `.env` files, credentials, tokens,
 private keys, or personal data. If sensitive material is genuinely necessary, get
 explicit user approval first.
@@ -302,8 +303,8 @@ skips too. Never wait on a hung CLI, never write a placeholder block, never
 summarize a seat's output on its behalf. Read `results/<seat>.err` before calling
 anything a timeout: `seat.sh` writes `SKIPPED (TIMEOUT)` only on exit 124.
 
-Fallback rule: walk the seat's chain (pinned default, then OpenRouter; DeepSeek
-starts on Zen free) on the same model family for provider reasons (quota, 429, auth, model-not-found, 5xx) — never for a timeout, never for
+Fallback rule: walk the seat's chain (pinned default, then OpenRouter) on the
+same model family for provider reasons (quota, 429, auth, model-not-found, 5xx) — never for a timeout, never for
 a block you merely dislike. Different model families (Kimi → a non-Kimi model) are
 forbidden without explicit user approval. Record the provider each seat actually
 ran on in `LEDGER.md` and in the roll-call status column

@@ -17,9 +17,10 @@
 #   FUSION_RESOLVE_LATEST=0 (skip latest-model lookup; use the pinned defaults below)
 #
 # Model resolution: every opencode and codex seat runs on the NEWEST model in its
-# family and tier, looked up at call time (OpenCode Go / Zen model lists, the Codex
+# family and tier, looked up at call time (the OpenCode Go model list, the Codex
 # CLI's models_cache.json). The IDs below are pinned defaults used when the lookup
-# fails. Tier never changes (a -max seat never resolves to -flash).
+# fails. Tier never changes (a -max seat never resolves to -flash). No seat runs on
+# a free tier.
 #
 # Output (under <run-dir>): prompts/<seat>.md, results/<seat>.md, results/<seat>.err,
 # results/<seat>.jsonl (pi seats), results/status.tsv (append-only).
@@ -99,7 +100,6 @@ have_block() { grep -q '^PANELIST:' "$block_path" 2>/dev/null; }
 
 # ---------- latest-model lookup ----------
 GO_MODELS_URL=https://opencode.ai/inference/go/v1/models
-ZEN_MODELS_URL=https://opencode.ai/zen/v1/models
 latest_id() { # <models-url> <id-regex> -> newest matching id on stdout, or nothing
   [ "${FUSION_RESOLVE_LATEST:-1}" = 0 ] && return 0
   curl -fsS --max-time 10 "$1" 2>/dev/null | jq -r '.data[]?.id // empty' 2>/dev/null \
@@ -107,16 +107,15 @@ latest_id() { # <models-url> <id-regex> -> newest matching id on stdout, or noth
 }
 
 # ---------- opencode seats, run through pi ----------
-# Chain per seat: [Zen free →] OpenCode Go (resolved latest) → OpenCode Go (pinned,
-# if different) → OpenRouter (same model). Pinned defaults are the IDs below.
-go_id=""; vendor=""; pat=""; free_id=""; free_pat=""
+# Chain per seat: OpenCode Go (resolved latest) → OpenCode Go (pinned, if
+# different) → OpenRouter (same model). Pinned defaults are the IDs below.
+go_id=""; vendor=""; pat=""
 case $seat in
   kimi)     go_id=kimi-k3.1-pro;       vendor=moonshotai; pat='^kimi-k[0-9.]+-pro$' ;;
   glm)      go_id=glm-5.3;             vendor=z-ai;       pat='^glm-[0-9.]+$' ;;
   qwen)     go_id=qwen4-max;           vendor=qwen;       pat='^qwen[0-9.]+-max$' ;;
   mimo)     go_id=mimo-v2.6-pro;       vendor=xiaomi;     pat='^mimo-v[0-9.]+-pro$' ;;
-  deepseek) go_id=deepseek-v4.1-flash; vendor=deepseek;   pat='^deepseek-v[0-9.]+-flash$'
-            free_id=deepseek-v4.1-flash-free; free_pat='^deepseek-v[0-9.]+-flash-free$' ;;
+  deepseek) go_id=deepseek-v4.1-flash; vendor=deepseek;   pat='^deepseek-v[0-9.]+-flash$' ;;
 esac
 
 run_pi() { # model out_marker
@@ -136,13 +135,8 @@ pi_text()     { jq -rs '[.[] | select(.type=="message_end" and .message.role=="a
 if [ -n "$go_id" ]; then
   pinned_go=$go_id
   r=$(latest_id "$GO_MODELS_URL" "$pat"); [ -n "$r" ] && go_id=$r
-  if [ -n "$free_id" ]; then
-    r=$(latest_id "$ZEN_MODELS_URL" "$free_pat"); [ -n "$r" ] && free_id=$r
-  fi
 
-  attempts=()
-  [ -n "$free_id" ] && attempts+=("opencode/$free_id")
-  attempts+=("opencode-go/$go_id")
+  attempts=("opencode-go/$go_id")
   [ "$go_id" != "$pinned_go" ] && attempts+=("opencode-go/$pinned_go")
   attempts+=("openrouter/$vendor/$go_id")
 

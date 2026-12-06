@@ -12,19 +12,19 @@ results, instead of trusting one model alone. You are the **judge**; the panel i
 | GLM (`glm-5.3`) | `opencode run` → OpenCode Go, fallback OpenRouter `z-ai/glm-5.3` |
 | Qwen (`qwen4-max`) | `opencode run` → OpenCode Go, fallback OpenRouter `qwen/qwen4-max` |
 | MiMo (`mimo-v2.6-pro`) | `opencode run` → OpenCode Go, fallback OpenRouter `xiaomi/mimo-v2.6-pro` |
-| DeepSeek (`deepseek-v4.1-flash-free`) | `opencode run` → OpenCode Zen free, fallback OpenCode Go `deepseek-v4.1-flash`, then OpenRouter `deepseek/deepseek-v4.1-flash` |
+| DeepSeek (`deepseek-v4.1-flash`) | `opencode run` → OpenCode Go, fallback OpenRouter `deepseek/deepseek-v4.1-flash` |
 
 Antigravity, Codex, Kimi, GLM, Qwen, MiMo, and DeepSeek are all agentic CLIs with
 local file/worktree access, so they are equal members in every mode — including
 writing code in isolated worktrees during parallel execution. The five opencode
-seats are five distinct labs. Each runs on the OpenCode Go subscription first
-(DeepSeek: the free OpenCode Zen model first); when quota, rate limit, or auth
-fails, that seat retries on the same model via the next provider, and the ledger
-records which provider it actually ran on.
+seats are five distinct labs. Each runs on the OpenCode Go subscription first;
+when quota, rate limit, or auth fails, that seat retries on the same model via
+OpenRouter, and the ledger records which provider it actually ran on. No seat
+runs on a free tier.
 
 **Always latest.** The model IDs above are pinned defaults. Every run resolves
-each seat to the newest model in its family and tier — OpenCode Go / Zen model
-lists for the opencode seats, `~/.codex/models_cache.json` for Codex, `agy models`
+each seat to the newest model in its family and tier — the OpenCode Go model
+list for the opencode seats, `~/.codex/models_cache.json` for Codex, `agy models`
 for Antigravity — and reports any seat that has moved past its default. A tier
 never changes (a `-max` seat never becomes `-flash`). In the pi port, set
 `FUSION_RESOLVE_LATEST=0` to pin.
@@ -107,17 +107,15 @@ external seats to clear the quorum threshold; `review:` wants two as well.
 | Opus | nothing — ships with the plugin | 1 (but see above) |
 | Antigravity | [`agy`](https://antigravity.google) on `PATH` | 1 |
 | Codex | [`codex`](https://github.com/openai/codex) on `PATH` | 1 |
-| Kimi + GLM + Qwen + MiMo + DeepSeek | [opencode](https://opencode.ai), **plus** OpenCode Go / OpenCode Zen and/or OpenRouter auth, **and** the fallback registration below | 5 |
+| Kimi + GLM + Qwen + MiMo + DeepSeek | [opencode](https://opencode.ai), **plus** OpenCode Go and/or OpenRouter auth, **and** the fallback registration below | 5 |
 
 ### Enabling the Kimi, GLM, Qwen, MiMo, and DeepSeek seats
 
 The primaries (`opencode-go/kimi-k3.1-pro`, `opencode-go/glm-5.3`,
-`opencode-go/qwen4-max`, `opencode-go/mimo-v2.6-pro`) come from the
-[OpenCode Go](https://opencode.ai) subscription; DeepSeek runs first on the free
-OpenCode Zen model `opencode/deepseek-v4.1-flash-free`, then on
-`opencode-go/deepseek-v4.1-flash`. None need config — just `opencode auth login`
-for OpenCode Go and OpenCode Zen. The Zen free model is free for a limited time
-and free tiers may retain prompts; keep sensitive packets off that seat.
+`opencode-go/qwen4-max`, `opencode-go/mimo-v2.6-pro`,
+`opencode-go/deepseek-v4.1-flash`) come from the
+[OpenCode Go](https://opencode.ai) subscription. None need config — just
+`opencode auth login` for OpenCode Go.
 
 The OpenRouter fallbacks must be registered, because opencode rejects models not
 in its config. Merge [`opencode/opencode.jsonc`](opencode/opencode.jsonc) into
@@ -140,7 +138,7 @@ your `~/.config/opencode/opencode.jsonc`:
 }
 ```
 
-Then check `opencode auth list` shows OpenCode Go, OpenCode Zen, and OpenRouter.
+Then check `opencode auth list` shows OpenCode Go and OpenRouter.
 When a seat resolves to a newer model than these pinned defaults, register its
 OpenRouter id too, or that seat has no fallback for the run. Falling back from Go to OpenRouter keeps the same
 model; if both fail, that panelist is skipped and noted in the ledger rather than

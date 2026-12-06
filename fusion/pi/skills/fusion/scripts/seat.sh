@@ -17,8 +17,8 @@
 #   FUSION_RESOLVE_LATEST=0 (skip latest-model lookup; use the pinned defaults below)
 #
 # Model resolution: every opencode and codex seat runs on the NEWEST model in its
-# family and tier, looked up at call time (the OpenCode Go model list, the Codex
-# CLI's models_cache.json). The IDs below are pinned defaults used when the lookup
+# family and tier, looked up at call time (the OpenCode Go model list, `agy models`,
+# the Codex CLI's models_cache.json). The IDs below are pinned defaults used when the lookup
 # fails. Tier never changes (a -max seat never resolves to -flash). No seat runs on
 # a free tier.
 #
@@ -170,7 +170,14 @@ fi
 
 # ---------- agy (Antigravity / Gemini) ----------
 if [ "$seat" = "agy" ]; then
-  agy_model=${FUSION_AGY_MODEL:-Gemini 4 Argon (High)}
+  agy_pinned="Gemini 4 Neon (High)"
+  agy_model=${FUSION_AGY_MODEL:-}
+  if [ -z "$agy_model" ] && [ "${FUSION_RESOLVE_LATEST:-1}" != 0 ]; then
+    # newest Neon at High effort; `agy models` prints "<slug>\t<display name>"
+    agy_model=$(timeout 30 agy models 2>/dev/null | awk -F'\t' '{print $2}' \
+      | grep -E '^Gemini [0-9.]+ Neon \(High\)$' | sort -V | tail -1)
+  fi
+  agy_model=${agy_model:-$agy_pinned}
   # Read-only modes: headless agy auto-denies tools, so the prompt must be self-contained.
   if [ "$mode" != "write" ]; then
     { printf 'Everything you need is inlined below. Do NOT use any tools: no shell commands, no file reads, no web fetches. Answer from the packet only; where you cannot verify a claim without a tool, say so.\n\n'

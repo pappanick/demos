@@ -43,16 +43,17 @@ timeouts, stderr capture, and provider attribution.
 | `qwen` | pi headless | `opencode-go/qwen4-max` → `openrouter/qwen/qwen4-max` |
 | `mimo` | pi headless | `opencode-go/mimo-v2.6-pro` → `openrouter/xiaomi/mimo-v2.6-pro` |
 | `deepseek` | pi headless | `opencode-go/deepseek-v4.1-flash` → `openrouter/deepseek/deepseek-v4.1-flash` |
-| `agy` | `agy` CLI | `Gemini 4 Argon (High)`, plan mode, sandboxed |
+| `agy` | `agy` CLI | latest `Gemini * Neon (High)` (default `Gemini 4 Neon (High)`), plan mode, sandboxed |
 | `codex` | `codex` CLI | latest `gpt-*-astra` (default `gpt-6.2-astra`), `-s read-only` |
 
 **Always latest.** The IDs above are pinned defaults. `seat.sh` resolves every
 opencode seat to the newest model in its family and tier at call time (the
-OpenCode Go public model list) and Codex to the highest `gpt-*-astra` in
+OpenCode Go public model list), agy to the newest `Gemini <ver> Neon (High)` in
+`agy models`, and Codex to the highest `gpt-*-astra` in
 `~/.codex/models_cache.json`; if the resolved model fails for a provider reason it
 retries the pinned default, then OpenRouter. Tier never changes (a `-max` seat
-never resolves to `-flash`). agy has no machine-readable list: run `agy models`
-at run start and export `FUSION_AGY_MODEL` if a newer flagship Gemini exists.
+never resolves to `-flash`; agy stays on Neon at High effort).
+`FUSION_AGY_MODEL` / `FUSION_CODEX_MODEL` override one seat;
 `FUSION_RESOLVE_LATEST=0` pins everything. Report the resolved models from
 `results/status.tsv`, and tell the user when one is newer than its pinned default.
 
@@ -429,7 +430,7 @@ position column yourself.
 | Seat | Status | Provider | Its own one-line position | Findings | Block |
 | --- | --- | --- | --- | --- | --- |
 | `kimi` | returned | opencode-go/kimi-k3.1-pro | "…quoted from its CONCLUSION…" | 3 | `results/kimi.md` |
-| `agy` | returned | antigravity/gemini-4-argon-high | "…" | 4 | `results/agy.md` |
+| `agy` | returned | antigravity/gemini-4-neon-high | "…" | 4 | `results/agy.md` |
 | `qwen` | SKIPPED (TIMEOUT) | — | — | — | `results/qwen.err` |
 
 The position column is QUOTED from that seat's own CONCLUSION — elide with an

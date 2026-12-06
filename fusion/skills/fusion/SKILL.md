@@ -24,7 +24,7 @@ If unclear, choose `plan` for decisions and `review` for existing diffs.
 ## Panel Roster
 
 - `fusion-opus-panelist` — Claude (Opus), the one Claude seat
-- Antigravity CLI (`agy`) — `agy -p "<prompt>" --model "Gemini 4 Argon (High)" --sandbox` (replaces the retired `gemini` CLI; free Gemini Code Assist tier was discontinued)
+- Antigravity CLI (`agy`) — `agy -p "<prompt>" --model "<latest-neon>" --sandbox` (default `Gemini 4 Neon (High)`) (replaces the retired `gemini` CLI; free Gemini Code Assist tier was discontinued)
 - Codex CLI — `codex exec -m <latest-astra> …` (default `gpt-6.2-astra`; resolve the
   latest at run start — see Model Resolution. Always pass `-m`: the user's
   default in `~/.codex/config.toml` may be one a ChatGPT login does not serve)
@@ -46,7 +46,7 @@ resolve each seat once:
 | Seat | Family / tier rule | Where to look |
 | --- | --- | --- |
 | Codex | highest `gpt-<ver>-astra` | `~/.codex/models_cache.json` (`.models[].slug`) |
-| agy | newest flagship Gemini, `(High)` effort | `agy models` |
+| agy | newest `Gemini <ver> Neon (High)` | `agy models` (2nd tab-separated column) |
 | Kimi | newest `kimi-*` flagship (`-pro` if offered) | OpenCode Go list |
 | GLM | newest `glm-<ver>` (not `-flash`) | OpenCode Go list |
 | Qwen | newest `qwen*-max` | OpenCode Go list |
@@ -59,6 +59,8 @@ OpenCode Go list: `opencode models opencode-go`, or
 ```sh
 jq -r '.models[].slug' ~/.codex/models_cache.json \
   | grep -E '^gpt-[0-9.]+-astra$' | sort -V | tail -1
+agy models | awk -F'\t' '{print $2}' \
+  | grep -E '^Gemini [0-9.]+ Neon \(High\)$' | sort -V | tail -1
 ```
 
 Rules:
@@ -496,7 +498,8 @@ input; even then the prompt is read as file data, not spliced raw into the shell
 agy (Antigravity) has no `--file` flag; pass the packet via `-p "$(cat prompts/agy.md)"`
 (command-substitution output is not re-parsed, so embedded backticks/`$()` are safe).
 It needs no TTY in `--print` mode. Pin the model explicitly — the panel uses
-`--model "Gemini 4 Argon (High)"` (quote it: the model name contains spaces). Read-only
+the resolved `--model "<latest-neon>"`, default `"Gemini 4 Neon (High)"` (quote
+it: the model name contains spaces). Read-only
 runs add `--sandbox`; list models with `agy models`.
 
 Headless agy cannot prompt for tool permissions: the first shell command it tries
@@ -517,7 +520,7 @@ accordingly.
 ```sh
 # read-only (plan/review) — disposable cwd, no tools (agy has no hard read-only mode)
 agy -p "$(cat <run-dir>/prompts/agy.md)" \
-  --model "Gemini 4 Argon (High)" --sandbox < /dev/null \
+  --model "<latest-neon>" --sandbox < /dev/null \
   > <run-dir>/results/agy.md 2> <run-dir>/results/agy.err
 ```
 

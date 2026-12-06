@@ -276,16 +276,20 @@ Only one writer: the judge (you), or one seat run with mode `write`.
 A CLI writer runs as
 `seat.sh <run-dir> <seat> write --cwd <checkout>` (codex gets
 `workspace-write`). A pi writer keeps its shell so it can run tests, but on macOS
-it runs inside `sandbox-exec` (`scripts/sandbox.sh`). It can write only its
-`--cwd` (never `.git` inside it) and a private temp dir that also holds its
-build caches and a throwaway pi agent dir with just the API keys it needs. It
-cannot write agent config (`~/.claude`, `~/.pi`) or shared caches, and cannot
-read credential stores or the Keychain. Nothing it writes can run later, outside
-the sandbox. Because it cannot touch `.git`, the runner commits a
-`fusion/<run>/<seat>` branch for it afterwards, hooks off; in a main checkout the
-judge owns the diff as before. The sandbox refuses a `--cwd` of `/`, `$HOME`, or
-any parent of `$HOME`. Where no sandbox exists (Linux, or `FUSION_SANDBOX=0`) the
-writer gets `read,grep,find,ls,edit,write` and no shell. Inspect the policy with
+it runs inside `sandbox-exec` (`scripts/sandbox.sh`) with a clean environment
+(an allowlist: no tokens, no `SSH_AUTH_SOCK`). It can write only its `--cwd`
+(never a `.git`, at any depth) and a private temp dir that also holds its build
+caches and a throwaway pi agent dir with just the API keys it needs. It cannot
+write agent config (`~/.claude`, `~/.pi`) or shared caches, read credential
+stores or the Keychain, start anything outside the sandbox (launchd, `open`,
+Apple Events), or reach local unix sockets (ssh-agent, Docker) or the user's
+terminals. Nothing it writes can run later, outside the sandbox. Because it
+cannot touch `.git`, the runner commits a `fusion/<run>/<seat>` branch for it
+afterwards, hooks off; in a main checkout the judge owns the diff as before.
+The sandbox refuses a `--cwd` of `/`, `$HOME`, or any parent of
+`$HOME`. Where no sandbox exists (Linux, or `FUSION_SANDBOX=0`) the writer gets
+`read,grep,find,ls,edit,write` and no shell. Add paths a writer may not read
+with `FUSION_SANDBOX_EXTRA_SECRETS=path:path`. Inspect the policy with
 `scripts/sandbox.sh profile <dir>`; test it with `scripts/sandbox.sh run <dir> -- <cmd>`.
 
 ### Execute Parallel

@@ -175,9 +175,10 @@ elif fusion_sandbox_available; then
         | with_entries(select(.value.type? == "api_key"))' "$pi_home/auth.json" \
       >"$pi_agent/auth.json" 2>>"$err_path" ) \
     || { record "SKIPPED (no pi credentials)" "" "" 0; exit 1; }
-  pi_wrap=(env "PI_CODING_AGENT_DIR=$pi_agent")
+  # A clean environment: the sandbox allowlist only (no tokens, no agent sockets).
+  pi_wrap=(env -i "PI_CODING_AGENT_DIR=$pi_agent")
   while IFS= read -r w; do pi_wrap+=("$w"); done < <(fusion_sandbox_env "$seat_tmp")
-  pi_wrap+=(sandbox-exec -p "$sb_profile")
+  pi_wrap+=(/usr/bin/sandbox-exec -p "$sb_profile")
 else
   pi_tools=(--tools read,grep,find,ls,edit,write)
   echo "fusion: no sandbox on this host; writer runs without a shell tool" >>"$err_path"

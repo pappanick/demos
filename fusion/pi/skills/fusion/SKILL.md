@@ -44,11 +44,11 @@ timeouts, stderr capture, and provider attribution.
 | `mimo` | pi headless | `opencode-go/mimo-v2.6-pro` → `openrouter/xiaomi/mimo-v2.6-pro` |
 | `deepseek` | pi headless | `opencode-go/deepseek-v4.1-flash` → `openrouter/deepseek/deepseek-v4.1-flash` |
 | `agy` | `agy` CLI | `Gemini 4 Argon (High)`, plan mode, sandboxed |
-| `codex` | `codex` CLI | latest `gpt-*-sol` (default `gpt-6.2-sol`), `-s read-only` |
+| `codex` | `codex` CLI | latest `gpt-*-astra` (default `gpt-6.2-astra`), `-s read-only` |
 
 **Always latest.** The IDs above are pinned defaults. `seat.sh` resolves every
 opencode seat to the newest model in its family and tier at call time (the
-OpenCode Go public model list) and Codex to the highest `gpt-*-sol` in
+OpenCode Go public model list) and Codex to the highest `gpt-*-astra` in
 `~/.codex/models_cache.json`; if the resolved model fails for a provider reason it
 retries the pinned default, then OpenRouter. Tier never changes (a `-max` seat
 never resolves to `-flash`). agy has no machine-readable list: run `agy models`

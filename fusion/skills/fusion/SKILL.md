@@ -25,7 +25,7 @@ If unclear, choose `plan` for decisions and `review` for existing diffs.
 
 - `fusion-opus-panelist` — Claude (Opus), the one Claude seat
 - Antigravity CLI (`agy`) — `agy -p "<prompt>" --model "Gemini 4 Argon (High)" --sandbox` (replaces the retired `gemini` CLI; free Gemini Code Assist tier was discontinued)
-- Codex CLI — `codex exec -m <latest-sol> …` (default `gpt-6.2-sol`; resolve the
+- Codex CLI — `codex exec -m <latest-astra> …` (default `gpt-6.2-astra`; resolve the
   latest at run start — see Model Resolution. Always pass `-m`: the user's
   default in `~/.codex/config.toml` may be one a ChatGPT login does not serve)
 - Kimi — `opencode run --model opencode-go/kimi-k3.1-pro`
@@ -45,7 +45,7 @@ resolve each seat once:
 
 | Seat | Family / tier rule | Where to look |
 | --- | --- | --- |
-| Codex | highest `gpt-<ver>-sol` | `~/.codex/models_cache.json` (`.models[].slug`) |
+| Codex | highest `gpt-<ver>-astra` | `~/.codex/models_cache.json` (`.models[].slug`) |
 | agy | newest flagship Gemini, `(High)` effort | `agy models` |
 | Kimi | newest `kimi-*` flagship (`-pro` if offered) | OpenCode Go list |
 | GLM | newest `glm-<ver>` (not `-flash`) | OpenCode Go list |
@@ -58,7 +58,7 @@ OpenCode Go list: `opencode models opencode-go`, or
 
 ```sh
 jq -r '.models[].slug' ~/.codex/models_cache.json \
-  | grep -E '^gpt-[0-9.]+-sol$' | sort -V | tail -1
+  | grep -E '^gpt-[0-9.]+-astra$' | sort -V | tail -1
 ```
 
 Rules:
@@ -252,7 +252,7 @@ Prevent writes; never "clean up" after them.
      `< /dev/null`: `opencode run` reads stdin to append piped input to the
      message, so when launched as a background task (stdin = an open pipe with no
      EOF) it blocks forever at `message=init` and never reaches the model.
-   - Codex: `codex exec -m <latest-sol> --sandbox read-only --skip-git-repo-check … < /dev/null`
+   - Codex: `codex exec -m <latest-astra> --sandbox read-only --skip-git-repo-check … < /dev/null`
      (close stdin, or `codex exec` blocks waiting to append stdin to the
      positional prompt). `--skip-git-repo-check` is required whenever the cwd is
      not a git repo — without it codex exits before reading the prompt.

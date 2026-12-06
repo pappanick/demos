@@ -197,11 +197,11 @@ fi
 
 # ---------- codex (ChatGPT subscription) ----------
 if [ "$seat" = "codex" ]; then
-  codex_pinned=gpt-6.2-sol
+  codex_pinned=gpt-6.2-astra
   codex_model=${FUSION_CODEX_MODEL:-}
   if [ -z "$codex_model" ] && [ "${FUSION_RESOLVE_LATEST:-1}" != 0 ]; then
     codex_model=$(jq -r '.models[]?.slug // empty' "${CODEX_HOME:-$HOME/.codex}/models_cache.json" 2>/dev/null \
-      | grep -E '^gpt-[0-9.]+-sol$' | sort -V | tail -1)
+      | grep -E '^gpt-[0-9.]+-astra$' | sort -V | tail -1)
   fi
   codex_model=${codex_model:-$codex_pinned}
   sandbox=read-only

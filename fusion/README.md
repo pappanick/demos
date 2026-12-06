@@ -7,7 +7,7 @@ results, instead of trusting one model alone. You are the **judge**; the panel i
 | --- | --- |
 | Claude Opus (`fusion-opus-panelist`) | Claude Code subagent |
 | Antigravity (`Gemini 4 Argon (High)`) | `agy` CLI |
-| Codex (latest `gpt-*-sol`, default `gpt-6.2-sol`) | `codex` CLI |
+| Codex (latest `gpt-*-astra`, default `gpt-6.2-astra`) | `codex` CLI |
 | Kimi (`kimi-k3.1-pro`) | `opencode run` → OpenCode Go, fallback OpenRouter `moonshotai/kimi-k3.1-pro` |
 | GLM (`glm-5.3`) | `opencode run` → OpenCode Go, fallback OpenRouter `z-ai/glm-5.3` |
 | Qwen (`qwen4-max`) | `opencode run` → OpenCode Go, fallback OpenRouter `qwen/qwen4-max` |

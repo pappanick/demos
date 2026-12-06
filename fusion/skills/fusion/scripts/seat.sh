@@ -191,7 +191,9 @@ run_pi() { # model
   ( cd "$cwd" && timeout "$timeout_s" ${pi_wrap[@]+"${pi_wrap[@]}"} pi --mode json -p --no-session \
       --model "$m" --no-mcp --no-skills ${pi_tools[@]+"${pi_tools[@]}"} \
       --append-system-prompt "$pi_sys" \
-      "$(cat "$prompt_path")" ) >"$jsonl_path" 2>>"$err_path"
+      "$(cat "$prompt_path")" < /dev/null ) >"$jsonl_path" 2>>"$err_path"
+  # stdin must be closed: `pi -p` waits to append piped stdin to the message, so
+  # under an open pipe (background jobs, panel.sh's `&`) it blocks until timeout.
 }
 
 pi_provider() { jq -r 'select(.type=="message_end" and .message.role=="assistant") | .message.provider // empty' "$jsonl_path" 2>/dev/null | tail -1; }

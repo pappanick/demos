@@ -106,7 +106,7 @@ have_block() { grep -q '^PANELIST:' "$block_path" 2>/dev/null; }
 # later in the user's. The pi sandbox blocks .git writes; agy's and codex's
 # sandboxes may not. So the runner pins its git to the gitdir it found BEFORE
 # the run, compares that gitdir before and after, and checks the tree.
-seat_tmp=""; start_stamp=""; git_dir=""; git_common=""; base_head=""; base_layouts=""; base_flags=""
+seat_tmp=""; start_stamp=""; git_dir=""; git_common=""; base_head=""; base_layouts=""; wgit_index=""
 git_state_before=""; unsafe_git=""
 
 # git on a writer's tree, from outside the sandbox: never rediscovering the
@@ -114,11 +114,12 @@ git_state_before=""; unsafe_git=""
 # file (the writer may have replaced either), without system config or replace
 # refs, with every pathspec taken literally (a planted path named `[x]` or
 # `:(exclude)x` must not match something else), and with hooks, fsmonitor,
-# signing and submodule recursion off.
+# signing and submodule recursion off. $wgit_index, when set, replaces the
+# writer's index.
 wgit() {
   [ -n "$git_dir" ] || return 1
   env GIT_COMMON_DIR="$git_common" GIT_CONFIG_NOSYSTEM=1 GIT_LITERAL_PATHSPECS=1 \
-      GIT_NO_REPLACE_OBJECTS=1 \
+      GIT_NO_REPLACE_OBJECTS=1 ${wgit_index:+GIT_INDEX_FILE="$wgit_index"} \
     git -C "$cwd" --git-dir="$git_dir" --work-tree="$cwd" \
     -c core.hooksPath=/dev/null -c core.fsmonitor=false -c commit.gpgsign=false \
     -c diff.ignoreSubmodules=all -c submodule.recurse=false -c core.quotePath=false "$@"
@@ -196,10 +197,6 @@ layout_entries() { # <tree-ish>
           for (i = 1; i <= nodd; i++) print "odd\t" odd[i] }'
 }
 
-# Index entries marked skip-worktree or assume-unchanged: git keeps such an
-# entry, and commits it, whatever is (or is not) on disk.
-index_flags() { wgit ls-files -v -z | tr '\0' '\n' | awk '!/^H /'; }
-
 # Before a writer runs, while the tree is still the base, record everything the
 # check compares against, and keep it in this shell, not on disk: a writer
 # outside the pi sandbox (codex may write $TMPDIR) could rewrite a file, and
@@ -222,7 +219,6 @@ if [ "$mode" = write ]; then
   if [ -n "$base_head" ]; then
     base_layouts=$(layout_entries "$base_head") || start_stamp=""   # fail closed
   fi
-  [ -z "$git_dir" ] || base_flags=$(index_flags) || start_stamp=""
   git_state_before=$(git_state)
 fi
 
@@ -322,41 +318,46 @@ flag_unsafe() { # <findings>
 # left git metadata behind, on disk or in the tree to be committed.
 commit_writer_branch() {
   [ "$mode" = write ] || return 0
-  local branch bad
+  local branch bad idx_dir tree base_tree layouts commit msg="fusion: $tag writer output"
   bad=$(writer_git_suspects)
   [ -z "$bad" ] || { flag_unsafe "$bad"; return 0; }
   branch=$(wgit symbolic-ref --short -q HEAD 2>/dev/null) || return 0
   case $branch in fusion/*) ;; *) return 0 ;; esac
-  [ -n "$(wgit status --porcelain --ignore-submodules=all 2>/dev/null)" ] || return 0
-  if ! wgit add -A; then
+  # Stage into a private index rebuilt from the base commit, never the writer's:
+  # an entry there can be marked skip-worktree or assume-unchanged, or carry
+  # stat data that makes git skip rehashing the file, and so commit content that
+  # is not on disk. From a fresh index git hashes every file it stages. Made
+  # only now, after the writer has returned, outside its tree.
+  idx_dir=$(mktemp -d "$run_dir/results/.index.XXXXXX") \
+    || { printf 'fusion: no private index for %s\n' "$branch" >>"$err_path"; return 0; }
+  wgit_index=$idx_dir/index
+  if ! wgit read-tree ${base_head:-"--empty"} 2>>"$err_path" || ! wgit add -A 2>>"$err_path" \
+     || ! tree=$(wgit write-tree 2>>"$err_path"); then
+    wgit_index=""; rm -rf -- "$idx_dir"
     printf 'fusion: could not stage the writer output on %s\n' "$branch" >>"$err_path"; return 0
   fi
+  wgit_index=""; rm -rf -- "$idx_dir"
   # Again, now that git has run: a process the writer left behind may have
   # changed the tree meanwhile. Inside the pi sandbox it still cannot touch any
   # .git; for agy and codex writers this narrows that race, it cannot close it.
   bad=$(writer_git_suspects)
   [ -z "$bad" ] || { flag_unsafe "$bad"; return 0; }
-  # Commit exactly the tree checked here. The index is the writer's too: an
-  # entry marked skip-worktree or assume-unchanged reaches the commit with no
-  # file on disk, so the tree itself may hold no git metadata the base lacks.
-  local tree layouts commit msg="fusion: $tag writer output"
-  if ! tree=$(wgit write-tree 2>/dev/null); then
-    printf 'fusion: could not write the tree on %s\n' "$branch" >>"$err_path"; return 0
-  fi
-  # A listing that fails must not read as "no git metadata" (pipefail is on).
+  # Commit exactly the tree checked here, and only one whose git metadata is
+  # the base's. A listing that fails must not read as "none" (pipefail is on).
   if ! layouts=$(layout_entries "$tree" 2>/dev/null); then
     flag_unsafe "(could not list the tree to be committed: cannot vouch for it)"; return 0
   fi
   if [ "$layouts" != "$base_layouts" ]; then
-    flag_unsafe "(the index would commit a gitdir layout, a .git path or a submodule the base commit does not have)"
+    flag_unsafe "(the tree would commit a gitdir layout, a .git path or a submodule the base commit does not have)"
     return 0
   fi
-  if ! bad=$(index_flags) || [ "$bad" != "$base_flags" ]; then
-    flag_unsafe "(the index gained skip-worktree or assume-unchanged entries: it could commit files that are not on disk)"
-    return 0
-  fi
+  base_tree=$(wgit rev-parse --verify -q "${base_head:-4b825dc642cb6eb9a060e54bf8d69288fbee4904}^{tree}" 2>/dev/null)
+  [ "$tree" != "$base_tree" ] || return 0   # the writer changed nothing
   if commit=$(wgit commit-tree "$tree" ${base_head:+-p "$base_head"} -m "$msg" 2>/dev/null) \
      && wgit update-ref -m "$msg" "refs/heads/$branch" "$commit" "$base_head"; then
+    # The writer's index still describes the base (and whatever it planted
+    # there): make it the commit's, so the tree reads clean.
+    wgit read-tree "$commit" 2>/dev/null
     printf 'fusion: committed %s on %s\n' "$(wgit rev-parse --short "$commit")" "$branch" >>"$err_path"
   else
     printf 'fusion: could not commit the writer output on %s\n' "$branch" >>"$err_path"

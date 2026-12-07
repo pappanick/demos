@@ -1,23 +1,20 @@
 #!/usr/bin/env python3
 """Assert the published Fusion plugin is internally consistent.
 
-The failure this exists to prevent actually happened: the repo shipped an
-opencode config registering `moonshotai/kimi-k2.7-code` while the skill invoked
-`moonshotai/kimi-k3`, so two of six seats died with ProviderModelNotFoundError
+The failure this exists to prevent actually happened: the repo shipped a
+config registering `moonshotai/kimi-k2.7-code` while the skill invoked
+`moonshotai/kimi-k3`, so two of six seats died with a model-not-found error
 for anyone who installed it.
 
-Model IDs live in FOUR places, and the copy-paste block in the README is the one
-users actually merge into their own config:
+Pinned model IDs live in three places, and they must agree exactly:
 
-  1. fusion/skills/fusion/SKILL.md        — what the skill invokes  (source of truth)
-  2. fusion/opencode/opencode.jsonc       — the file we ship
-  3. fusion/README.md seat table          — prose
-  4. fusion/README.md ```jsonc block      — what users paste into their config
+  1. fusion/skills/fusion/scripts/seat.sh  — what actually runs (source of truth)
+  2. fusion/skills/fusion/SKILL.md          — the Panel Roster the judge reads
+  3. fusion/README.md                       — what users are told they pay for
 
-An earlier version of this script tested `model in readme_text`, which matched
-the seat table while the paste block was wrong — a false pass on the exact
-regression named above. Sets are now compared for equality in both directions,
-and the paste block is parsed as JSON rather than substring-matched.
+Sets are compared in both directions: a stale extra is as wrong as a missing
+one. An earlier version tested `model in readme_text` against the wrong site
+and passed on the exact regression above.
 
 Run: python3 scripts/check-consistency.py
 """
@@ -32,7 +29,6 @@ ROOT = Path(__file__).resolve().parent.parent
 MARKETPLACE = ROOT / ".claude-plugin" / "marketplace.json"
 PLUGIN = ROOT / "fusion" / ".claude-plugin" / "plugin.json"
 SKILL = ROOT / "fusion" / "skills" / "fusion" / "SKILL.md"
-OPENCODE = ROOT / "fusion" / "opencode" / "opencode.jsonc"
 PLUGIN_README = ROOT / "fusion" / "README.md"
 
 # One skill for every harness: fusion/skills/fusion is canonical (the Claude Code
@@ -43,6 +39,7 @@ SKILL_DIR = SKILL.parent
 DESCRIPTION_MAX = 1024
 SCRIPTS = ROOT / "fusion" / "skills" / "fusion" / "scripts"
 SCRIPT_FILES = ("seat.sh", "panel.sh", "sandbox.sh")
+SEAT = SCRIPTS / "seat.sh"
 INSTALLER = ROOT / "install.sh"
 # Harnesses install.sh knows how to link into. Adding <plugin>/<harness>/skills/
 # without teaching the installer about the harness silently ships dead weight.
@@ -79,8 +76,10 @@ MODEL_RE = re.compile(r"openrouter/([\w.-]+/[\w.-]+)")
 # but every one must be named in the README so users know what they are paying for.
 GO_MODEL_RE = re.compile(r"opencode-go/([\w.-]+)")
 
-# The first ```jsonc fence in the README is the block users merge.
-JSONC_FENCE_RE = re.compile(r"```jsonc\n(.*?)```", re.DOTALL)
+# seat.sh's pinned defaults: the OpenCode Go seat table, then the agy and codex pins.
+SEAT_ROW_RE = re.compile(r"^\s*(\w+)\)\s+go_id=([\w.-]+);\s+vendor=([\w.-]+);", re.MULTILINE)
+PIN_RE = {"agy": re.compile(r'^\s*agy_pinned="([^"]+)"', re.MULTILINE),
+          "codex": re.compile(r"^\s*codex_pinned=([\w.-]+)", re.MULTILINE)}
 
 failures = []
 
@@ -90,43 +89,17 @@ def check(condition, message):
         failures.append(message)
 
 
-def strip_jsonc(text):
-    """Drop whole-line //-comments so a .jsonc file parses as JSON.
-
-    Anchored to line start, so a `//` inside a string value (a URL, say) is
-    left alone.
-    """
-    return re.sub(r"^\s*//.*$", "", text, flags=re.MULTILINE)
-
-
-def registered_models(blob, label):
-    """Model IDs registered under provider.openrouter.models, or None."""
-    try:
-        data = json.loads(strip_jsonc(blob))
-    except json.JSONDecodeError as exc:
-        check(False, f"{label} is not parseable JSON/JSONC: {exc}")
-        return None
-    try:
-        return set(data["provider"]["openrouter"]["models"])
-    except (KeyError, TypeError):
-        check(False, f"{label} has no provider.openrouter.models map")
-        return None
-
-
-def compare(skill_models, found, label):
-    """Assert a registration site matches the skill exactly, both directions."""
-    if found is None:
-        return
-    for missing in sorted(skill_models - found):
-        check(False, f"{label}: SKILL.md invokes openrouter/{missing} but it is "
-                     f"not registered there — opencode rejects unregistered models")
-    for stale in sorted(found - skill_models):
-        check(False, f"{label}: registers {stale}, which SKILL.md does not "
-                     f"invoke — stale entry will send users to a dead model")
+def compare(expected, found, label, source="seat.sh"):
+    """Assert a site names exactly the pinned set, both directions."""
+    for missing in sorted(expected - found):
+        check(False, f"{label}: {source} pins {missing} but it is missing here")
+    for stale in sorted(found - expected):
+        check(False, f"{label}: names {stale}, which {source} does not pin — "
+                     f"a stale entry sends readers to a model that never runs")
 
 
 def main():
-    for path in (MARKETPLACE, PLUGIN, SKILL, OPENCODE, PLUGIN_README):
+    for path in (MARKETPLACE, PLUGIN, SKILL, SEAT, PLUGIN_README):
         check(path.exists(), f"missing required file: {path.relative_to(ROOT)}")
     if failures:
         return report()
@@ -182,33 +155,30 @@ def main():
             f"archived agent {agent} is also under fusion/agents/ — the plugin would load it",
         )
 
-    # --- every model the skill invokes is registered in every place ---
+    # --- the pinned models agree: seat.sh, the Panel Roster, the README ---
+    seat_text = SEAT.read_text()
+    rows = SEAT_ROW_RE.findall(seat_text)
+    check(rows, "no go_id/vendor rows found in seat.sh — SEAT_ROW_RE stale?")
+    pinned_go = {go for _, go, _ in rows}
+    pinned_or = {f"{vendor}/{go}" for _, go, vendor in rows}
+
     skill_models, go_models = roster_seat_models(skill_text)
     check(skill_models, "no openrouter model IDs in the SKILL.md Panel Roster — regex stale?")
+    compare(pinned_go, go_models, "SKILL.md Panel Roster (OpenCode Go)")
+    compare(pinned_or, skill_models, "SKILL.md Panel Roster (OpenRouter fallbacks)")
+    for model in sorted(pinned_go | pinned_or):
+        check(model in readme_text, f"fusion/README.md never mentions {model}")
+    check("opencode run" not in readme_text,
+          "fusion/README.md still says seats run through `opencode run`; they run through pi")
 
-    compare(skill_models, registered_models(OPENCODE.read_text(), "opencode.jsonc"),
-            "opencode.jsonc")
-
-    fence = JSONC_FENCE_RE.search(readme_text)
-    check(fence, "fusion/README.md has no ```jsonc block — users have nothing to "
-                 "copy into their opencode config")
-    if fence:
-        compare(skill_models,
-                registered_models(fence.group(1), "the README ```jsonc block"),
-                "README paste block")
-
-    # --- prose mentions every model too (weaker, but catches a stale table) ---
-    for model in sorted(skill_models):
-        check(model in readme_text,
-              f"fusion/README.md never mentions {model}")
-
-    check(go_models, "no opencode-go model IDs in the SKILL.md Panel Roster — regex stale?")
-    check(len(go_models) == len(skill_models),
-          f"SKILL.md has {len(go_models)} OpenCode Go primaries but "
-          f"{len(skill_models)} OpenRouter fallbacks — every opencode seat needs both")
-    for model in sorted(go_models):
-        check(model in readme_text,
-              f"fusion/README.md never mentions OpenCode Go model {model}")
+    for seat, pin_re in PIN_RE.items():
+        pin = pin_re.search(seat_text)
+        check(pin, f"no {seat} pinned default in seat.sh — PIN_RE stale?")
+        if pin:
+            check(pin.group(1) in skill_text,
+                  f"SKILL.md never names {seat}'s pinned default {pin.group(1)!r}")
+            check(pin.group(1) in readme_text,
+                  f"fusion/README.md never names {seat}'s pinned default {pin.group(1)!r}")
 
     # --- the one skill: loadable everywhere, reached by every harness ---
     front = FRONTMATTER_RE.match(skill_text)
@@ -269,8 +239,8 @@ def report(models=(), go_models=()):
         for f in failures:
             print(f"  - {f}", file=sys.stderr)
         return 1
-    print(f"OK — manifests agree; {len(models)} model ID(s) consistent across "
-          f"SKILL.md, opencode.jsonc, and both README sites; every harness "
+    print(f"OK — manifests agree; {len(models)} pinned seat model(s) consistent "
+          f"across seat.sh, the SKILL.md roster and the README; every harness "
           f"links the one skill; scripts and install.sh present")
     for m in sorted(models):
         print(f"  openrouter/{m}")

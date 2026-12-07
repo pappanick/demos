@@ -374,7 +374,9 @@ never in a file, index or object store the writer could reach. It stages from
 a private index rebuilt from the base commit, never the writer's (whose entries
 could commit content that is not on disk), commits exactly the tree it checked,
 and refuses one that would add a gitdir layout, a `.git` path or a submodule the
-base lacks. If it finds any, it commits nothing, records
+base lacks. Then it resets the worktree's index to the branch tip, committed or
+not; in your own checkout, whose index may hold the user's staging, it compares
+the index with a snapshot from before the run instead, and flags any change. If it finds any, it commits nothing, records
 `SKIPPED (unsafe git metadata)`, and lists the tree (for a gitdir change, the
 whole repository) in `results/unsafe-trees.txt`; `seat.sh` then refuses every
 writer there for the rest of the run. Run no git command in that tree until a

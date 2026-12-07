@@ -107,7 +107,8 @@ have_block() { grep -q '^PANELIST:' "$block_path" 2>/dev/null; }
 # later in the user's. The pi sandbox blocks .git writes; agy's and codex's
 # sandboxes may not. So the runner pins its git to the gitdir it found BEFORE
 # the run, compares that gitdir before and after, and checks the tree.
-seat_tmp=""; start_stamp=""; git_dir=""; git_common=""; base_head=""; base_layouts=""; wgit_index=""
+fusion_commit=""; seat_tmp=""; start_stamp=""; git_dir=""; git_common=""; base_head=""; base_layouts=""; wgit_index=""
+base_index=""
 git_state_before=""; unsafe_git=""
 
 # git on a writer's tree, from outside the sandbox: never rediscovering the
@@ -198,6 +199,10 @@ layout_entries() { # <tree-ish>
           for (i = 1; i <= nodd; i++) print "odd\t" odd[i] }'
 }
 
+# The index as git would use it: mode, object, stage, path, and the flags that
+# make git keep an entry whatever the disk holds (skip-worktree, assume-unchanged).
+index_listing() { wgit ls-files -s -v -z | tr '\0' '\n'; }
+
 # Before a writer runs, while the tree is still the base, record everything the
 # check compares against, and keep it in this shell, not on disk: a writer
 # outside the pi sandbox (codex may write $TMPDIR) could rewrite a file, and
@@ -220,6 +225,7 @@ if [ "$mode" = write ]; then
   if [ -n "$base_head" ]; then
     base_layouts=$(layout_entries "$base_head") || start_stamp=""   # fail closed
   fi
+  [ -z "$git_dir" ] || base_index=$(index_listing) || start_stamp=""   # fail closed
   git_state_before=$(git_state)
 fi
 
@@ -319,11 +325,32 @@ flag_unsafe() { # <findings>
 # left git metadata behind, on disk or in the tree to be committed.
 commit_writer_branch() {
   [ "$mode" = write ] || return 0
-  local branch bad idx_dir tree base_tree layouts commit msg="fusion: $tag writer output"
+  local branch bad now tip
   bad=$(writer_git_suspects)
   [ -z "$bad" ] || { flag_unsafe "$bad"; return 0; }
-  branch=$(wgit symbolic-ref --short -q HEAD 2>/dev/null) || return 0
-  case $branch in fusion/*) ;; *) return 0 ;; esac
+  branch=$(wgit symbolic-ref --short -q HEAD 2>/dev/null) || branch=""
+  case $branch in
+    fusion/*) ;;
+    *)  # The judge's own checkout: its index is the user's (it may hold their
+        # staging), so it is checked against the snapshot, never reset.
+        if [ -n "$git_dir" ] && { ! now=$(index_listing) || [ "$now" != "$base_index" ]; }; then
+          flag_unsafe "(the writer changed the index: a later commit, checkout or stash would use entries that are not on disk)"
+        fi
+        return 0 ;;
+  esac
+  fusion_commit=""
+  commit_fusion_branch "$branch"
+  [ -z "$unsafe_git" ] || return 0   # quarantined: left as found, for a human
+  # Whatever was or was not committed, the writer's index (which it may have
+  # filled with entries that are not on disk) is not left behind: it becomes
+  # the branch tip's, so a later commit, checkout or stash cannot use it.
+  tip=${fusion_commit:-$base_head}
+  wgit read-tree ${tip:-"--empty"} 2>/dev/null \
+    || printf 'fusion: could not reset the index on %s: run no git there before a human looks\n' "$branch" >>"$err_path"
+}
+
+commit_fusion_branch() { # <branch>
+  local branch=$1 bad idx_dir tree base_tree layouts commit msg="fusion: $tag writer output"
   # Stage into a private index rebuilt from the base commit, never the writer's:
   # an entry there can be marked skip-worktree or assume-unchanged, or carry
   # stat data that makes git skip rehashing the file, and so commit content that
@@ -356,9 +383,7 @@ commit_writer_branch() {
   [ "$tree" != "$base_tree" ] || return 0   # the writer changed nothing
   if commit=$(wgit commit-tree "$tree" ${base_head:+-p "$base_head"} -m "$msg" 2>/dev/null) \
      && wgit update-ref -m "$msg" "refs/heads/$branch" "$commit" "$base_head"; then
-    # The writer's index still describes the base (and whatever it planted
-    # there): make it the commit's, so the tree reads clean.
-    wgit read-tree "$commit" 2>/dev/null
+    fusion_commit=$commit
     printf 'fusion: committed %s on %s\n' "$(wgit rev-parse --short "$commit")" "$branch" >>"$err_path"
   else
     printf 'fusion: could not commit the writer output on %s\n' "$branch" >>"$err_path"

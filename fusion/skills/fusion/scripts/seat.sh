@@ -175,20 +175,24 @@ refuse_if_flagged() { # <path>
   record "SKIPPED (unsafe git metadata)" "" "" 0; exit 1
 }
 
-# A tree's entries under every directory holding a file git would take as a
-# gitdir marker (HEAD, commondir, gitdir; any case), one "<mode> <oid>\t<path>"
-# per line. A path holding a newline comes out as an extra "odd" line, so it
-# can never pass for another entry.
+# The git metadata a tree would check out, one "<mode> <oid>\t<path>" per line:
+# its entries under every directory holding a file git would take as a gitdir
+# marker (HEAD, commondir, gitdir; any case), every submodule (gitlink), and
+# every path with a .git component. A path holding a newline comes out as an
+# extra "odd" line, so it can never pass for another entry.
 layout_entries() { # <tree-ish>
   wgit ls-tree -r -z --full-tree "$1" | tr '\0' '\n' | awk '
     { t = index($0, "\t")
       if (t == 0) { odd[++nodd] = $0; next }
       split(substr($0, 1, t - 1), m, " "); meta[++n] = m[1] " " m[3]; path[n] = substr($0, t + 1)
+      keep[n] = m[1] == "160000" || tolower("/" path[n] "/") ~ /\/\.git\//
       k = split(path[n], part, "/"); b = tolower(part[k])
       if (b == "head" || b == "commondir" || b == "gitdir")
         dirs[k > 1 ? substr(path[n], 1, length(path[n]) - length(part[k]) - 1) : "."] = 1 }
-    END { for (i = 1; i <= n; i++) for (d in dirs)
-            if (d == "." || index(path[i], d "/") == 1) { print meta[i] "\t" path[i]; break }
+    END { for (i = 1; i <= n; i++) {
+            hit = keep[i]
+            for (d in dirs) if (!hit && (d == "." || index(path[i], d "/") == 1)) hit = 1
+            if (hit) print meta[i] "\t" path[i] }
           for (i = 1; i <= nodd; i++) print "odd\t" odd[i] }'
 }
 
@@ -298,8 +302,9 @@ flag_unsafe() { # <findings>
 
 # A parallel writer works on a fusion/<run>/<seat> branch but may not touch .git
 # (hooks and config there run code later, outside any sandbox). So the runner
-# commits its output itself (wgit) and refuses to commit at all if the writer
-# left git metadata behind.
+# commits its output itself (wgit, plumbing only: no hooks, no commit path that
+# rereads the index after the check) and refuses to commit at all if the writer
+# left git metadata behind, on disk or in the tree to be committed.
 commit_writer_branch() {
   [ "$mode" = write ] || return 0
   local branch bad
@@ -316,8 +321,20 @@ commit_writer_branch() {
   # .git; for agy and codex writers this narrows that race, it cannot close it.
   bad=$(writer_git_suspects)
   [ -z "$bad" ] || { flag_unsafe "$bad"; return 0; }
-  if wgit commit -q --no-verify -m "fusion: $tag writer output"; then
-    printf 'fusion: committed %s on %s\n' "$(wgit rev-parse --short HEAD)" "$branch" >>"$err_path"
+  # Commit exactly the tree checked here. The index is the writer's too: an
+  # entry marked skip-worktree or assume-unchanged reaches the commit with no
+  # file on disk, so the tree itself may hold no git metadata the base lacks.
+  local tree commit msg="fusion: $tag writer output"
+  if ! tree=$(wgit write-tree 2>/dev/null); then
+    printf 'fusion: could not write the tree on %s\n' "$branch" >>"$err_path"; return 0
+  fi
+  if [ "$(layout_entries "$tree")" != "$base_layouts" ]; then
+    flag_unsafe "(the index would commit a gitdir layout, a .git path or a submodule the base commit does not have)"
+    return 0
+  fi
+  if commit=$(wgit commit-tree "$tree" ${base_head:+-p "$base_head"} -m "$msg" 2>/dev/null) \
+     && wgit update-ref -m "$msg" "refs/heads/$branch" "$commit" "$base_head"; then
+    printf 'fusion: committed %s on %s\n' "$(wgit rev-parse --short "$commit")" "$branch" >>"$err_path"
   else
     printf 'fusion: could not commit the writer output on %s\n' "$branch" >>"$err_path"
   fi

@@ -354,7 +354,10 @@ left: a changed `.git` entry, global git config, or gitdir config, attributes,
 hooks or pointers; a nested `.git`; or any other directory git would take for a
 repository. What it compares against (the start time, the gitdir state, the
 base commit's entries) is taken before the writer starts and kept in memory,
-never in a file, index or object store the writer could reach. If it finds any, it commits nothing, records
+never in a file, index or object store the writer could reach. It then commits
+the exact tree it checked, and refuses one that would add a gitdir layout, a
+`.git` path or a submodule the base lacks, even if no such file is on disk (the
+index is the writer's too). If it finds any, it commits nothing, records
 `SKIPPED (unsafe git metadata)`, and lists the tree (for a gitdir change, the
 whole repository) in `results/unsafe-trees.txt`; `seat.sh` then refuses every
 writer there for the rest of the run. Run no git command in that tree until a

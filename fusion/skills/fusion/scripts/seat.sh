@@ -172,9 +172,8 @@ git_state() {
 CONFIG_NAMES=(.claude .mcp.json .pi .codex .gemini .agents .dsh .opencode opencode.json opencode.jsonc
   .cursor .windsurf .continue .kiro .amazonq .roo .zed .idea .vscode '*.code-workspace' .devcontainer
   .qwen .cline .clinerules .kilocode .goose .crush crush.json .devcontainer.json
-  .envrc .config .mise mise mise.toml .mise.toml mise.local.toml .mise.local.toml .tool-versions
-  .husky .githooks .pre-commit-config.yaml lefthook.yml .lefthook.yml lefthook-local.yml
-  lefthook.yaml .lefthook.yaml lefthook-local.yaml .aider.conf.yml)
+  .envrc .config .mise mise 'mise.*toml' '.mise.*toml' '.rtx*' .tool-versions
+  .husky .githooks .pre-commit-config.yaml 'lefthook*' '.lefthook*' .aider.conf.yml)
 config_state() {
   local names=() n tops
   for n in "${CONFIG_NAMES[@]}"; do names+=(${names[@]+-o} -iname "$n"); done

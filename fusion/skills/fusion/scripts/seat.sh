@@ -106,16 +106,20 @@ have_block() { grep -q '^PANELIST:' "$block_path" 2>/dev/null; }
 # later in the user's. The pi sandbox blocks .git writes; agy's and codex's
 # sandboxes may not. So the runner pins its git to the gitdir it found BEFORE
 # the run, compares that gitdir before and after, and checks the tree.
-seat_tmp=""; write_mark=""; git_dir=""; git_common=""; git_state_before=""; unsafe_git=""
+seat_tmp=""; runner_tmp=""; write_mark=""; git_dir=""; git_common=""; base_head=""
+git_state_before=""; unsafe_git=""; wgit_index=""
 
 # git on a writer's tree, from outside the sandbox: never rediscovering the
 # repository through the tree's .git, nor its common dir through a commondir
-# file (the writer may have replaced either), without system config, and with
-# hooks, fsmonitor, signing and submodule recursion off.
+# file (the writer may have replaced either), without system config, with
+# every pathspec taken literally (a planted path named `[x]` or `:(exclude)x`
+# must not match something else), and with hooks, fsmonitor, signing and
+# submodule recursion off. $wgit_index, when set, replaces the live index.
 wgit() {
   [ -n "$git_dir" ] || return 1
-  GIT_COMMON_DIR=$git_common GIT_CONFIG_NOSYSTEM=1 \
-  git -C "$cwd" --git-dir="$git_dir" --work-tree="$cwd" \
+  local envs=(GIT_COMMON_DIR="$git_common" GIT_CONFIG_NOSYSTEM=1 GIT_LITERAL_PATHSPECS=1)
+  [ -n "$wgit_index" ] && envs+=(GIT_INDEX_FILE="$wgit_index")
+  env "${envs[@]}" git -C "$cwd" --git-dir="$git_dir" --work-tree="$cwd" \
     -c core.hooksPath=/dev/null -c core.fsmonitor=false -c commit.gpgsign=false \
     -c diff.ignoreSubmodules=all -c submodule.recurse=false "$@"
 }
@@ -136,8 +140,9 @@ fingerprint() { # <path>...
 # git config and attributes, then every file under the common gitdir that
 # carries config, attributes, hooks or a pointer to another gitdir (worktree
 # gitdirs and submodules live there too). Not refs, index or objects: parallel
-# writers' commits change those legitimately. No git calls: this runs after
-# the writer, too.
+# writers' commits change those legitimately. Any letter case: APFS hands git
+# CONFIG.WORKTREE when it asks for config.worktree. No git calls: this runs
+# after the writer, too.
 git_state() {
   local e=$cwd/.git xdg=${XDG_CONFIG_HOME:-$HOME/.config}
   if [ -L "$e" ]; then printf 'link %s\n' "$(readlink "$e")"
@@ -147,13 +152,13 @@ git_state() {
   fingerprint "$HOME/.gitconfig" "$xdg/git/config" "$xdg/git/attributes"
   [ -n "$git_common" ] || return 0
   ( cd "$git_common" 2>/dev/null && find . -path ./objects -prune -o \
-      \( -name config -o -name config.worktree -o -name commondir -o -name gitdir \
-         -o -path '*/hooks/*' -o -path '*/info/*' \) \( -type f -o -type l \) -print 2>/dev/null \
+      \( -iname config -o -iname config.worktree -o -iname commondir -o -iname gitdir \
+         -o -ipath '*/hooks/*' -o -ipath '*/info/*' \) \( -type f -o -type l \) -print 2>/dev/null \
     | LC_ALL=C sort | while IFS= read -r f; do fingerprint "$f"; done )
 }
 
 seat_cleanup() {
-  [ -n "$write_mark" ] && rm -f -- "$write_mark"
+  case ${runner_tmp##*/} in fusion-runner.??????) [ -d "$runner_tmp" ] && rm -rf -- "$runner_tmp" ;; esac
   [ -n "$seat_tmp" ] && fusion_sandbox_cleanup "$seat_tmp"
 }
 trap seat_cleanup EXIT
@@ -175,7 +180,11 @@ refuse_if_flagged() { # <path>
 # repository git finds here, and its state.
 if [ "$mode" = write ]; then
   refuse_if_flagged "$cwd"
-  write_mark=$(mktemp "${TMPDIR:-/tmp}/fusion-mark.XXXXXX") || write_mark=""
+  # The runner's own scratch: outside the writer's sandbox, which may write
+  # only its tree and its own temp dir.
+  runner_tmp=$(mktemp -d "${TMPDIR:-/tmp}/fusion-runner.XXXXXX") \
+    && write_mark=$runner_tmp/start && : >"$write_mark" || write_mark=""
+  base_head=$(git -C "$cwd" rev-parse --verify -q 'HEAD^{commit}' 2>/dev/null) || base_head=""
   git_dir=$(git -C "$cwd" rev-parse --absolute-git-dir 2>/dev/null) || git_dir=""
   git_common=$(cd "$cwd" 2>/dev/null && c=$(git rev-parse --git-common-dir 2>/dev/null) \
     && cd "$c" && pwd -P) || git_common=""
@@ -203,6 +212,18 @@ writer_git_suspects() {
   [ -n "$write_mark" ] || { echo "(no start marker: cannot vouch for the tree)"; return; }
   if [ "$(git_state)" != "$git_state_before" ]; then
     echo "$GITDIR_CHANGED"; return
+  fi
+  # "As the base commit has it" means the commit recorded before the run, read
+  # into a fresh index: the writer may have committed, or marked a file
+  # assume-unchanged, to make its plant look clean against the live HEAD/index.
+  if [ -n "$git_dir" ]; then
+    if [ "$(wgit rev-parse --verify -q 'HEAD^{commit}' 2>/dev/null)" != "$base_head" ]; then
+      echo "HEAD (moved during the run: something committed in this tree)"; return
+    fi
+    wgit_index=$runner_tmp/base.index
+    rm -f -- "$wgit_index"
+    wgit read-tree "${base_head:-4b825dc642cb6eb9a060e54bf8d69288fbee4904}" 2>/dev/null \
+      || { echo "(could not read the base commit: cannot vouch for the tree)"; return; }
   fi
   local since=(-cnewer "$write_mark") p d
   case $git_state_before in file\ *) since=() ;; esac

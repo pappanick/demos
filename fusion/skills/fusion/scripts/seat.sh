@@ -109,30 +109,47 @@ have_block() { grep -q '^PANELIST:' "$block_path" 2>/dev/null; }
 seat_tmp=""; write_mark=""; git_dir=""; git_common=""; git_state_before=""; unsafe_git=""
 
 # git on a writer's tree, from outside the sandbox: never rediscovering the
-# repository through the tree's .git (the writer may have replaced it), with
+# repository through the tree's .git, nor its common dir through a commondir
+# file (the writer may have replaced either), without system config, and with
 # hooks, fsmonitor, signing and submodule recursion off.
 wgit() {
   [ -n "$git_dir" ] || return 1
+  GIT_COMMON_DIR=$git_common GIT_CONFIG_NOSYSTEM=1 \
   git -C "$cwd" --git-dir="$git_dir" --work-tree="$cwd" \
     -c core.hooksPath=/dev/null -c core.fsmonitor=false -c commit.gpgsign=false \
     -c diff.ignoreSubmodules=all -c submodule.recurse=false "$@"
 }
 
+# Type, link target and content of each path: a symlink swapped in for a file
+# with the same content still differs.
+fingerprint() { # <path>...
+  local f
+  for f in "$@"; do
+    if [ -L "$f" ]; then printf 'link %s -> %s %s\n' "$f" "$(readlink "$f")" "$(shasum <"$f" 2>&1)"
+    elif [ -e "$f" ]; then printf 'file %s %s\n' "$f" "$(shasum <"$f" 2>&1)"
+    else printf 'none %s\n' "$f"; fi
+  done
+}
+
 # What decides which repository git uses in $cwd and what it runs there: the
-# .git entry itself (type, and a gitdir pointer's content), then every config,
-# attributes and hooks file under the common gitdir (worktree gitdirs and
-# submodules live there too). No git calls: this runs after the writer, too.
+# .git entry itself (type, and a gitdir pointer's content), the user's global
+# git config and attributes, then every file under the common gitdir that
+# carries config, attributes, hooks or a pointer to another gitdir (worktree
+# gitdirs and submodules live there too). Not refs, index or objects: parallel
+# writers' commits change those legitimately. No git calls: this runs after
+# the writer, too.
 git_state() {
-  local e=$cwd/.git f
+  local e=$cwd/.git xdg=${XDG_CONFIG_HOME:-$HOME/.config}
   if [ -L "$e" ]; then printf 'link %s\n' "$(readlink "$e")"
   elif [ -f "$e" ]; then printf 'file %s\n' "$(cat "$e")"
   elif [ -d "$e" ]; then echo dir
   else echo none; fi
+  fingerprint "$HOME/.gitconfig" "$xdg/git/config" "$xdg/git/attributes"
   [ -n "$git_common" ] || return 0
   ( cd "$git_common" 2>/dev/null && find . -path ./objects -prune -o \
-      \( -name config -o -name config.worktree -o -path '*/hooks/*' -o -path '*/info/*' \) \
-      \( -type f -o -type l \) -print 2>/dev/null | LC_ALL=C sort \
-    | while IFS= read -r f; do printf '%s %s\n' "$(shasum <"$f" 2>&1)" "$f"; done )
+      \( -name config -o -name config.worktree -o -name commondir -o -name gitdir \
+         -o -path '*/hooks/*' -o -path '*/info/*' \) \( -type f -o -type l \) -print 2>/dev/null \
+    | LC_ALL=C sort | while IFS= read -r f; do fingerprint "$f"; done )
 }
 
 seat_cleanup() {
@@ -169,14 +186,17 @@ fi
 # Git metadata a writer left in its tree, one path per line; empty means safe
 # to commit. git runs a repository's config and hooks whenever anyone runs git
 # inside it, so each of these is code waiting to run outside the sandbox:
-#   - any change to the .git entry or to config, attributes or hooks under the
-#     gitdir. Checked first: nothing else here may run git on such a tree;
+#   - any change to the .git entry, the global git config, or a config,
+#     attributes, hooks or gitdir-pointer file under the gitdir. Checked first:
+#     nothing else here may run git on such a tree;
 #   - a .git below the top (a nested repository), in any letter case, as APFS
 #     ignores case. A linked (fusion) worktree is fresh from the base commit, so
 #     every one there is the writer's; in a main checkout, any whose entry or
 #     contents were created or changed during the run (ctime, which `touch`
 #     cannot backdate);
-#   - a bare-repo layout (HEAD beside objects/ and refs/, any case) that is not
+#   - anything git would take for a gitdir, as git itself decides: HEAD beside
+#     objects, refs or a commondir file (which borrows another dir's objects
+#     and refs), and any commondir or gitdir file, in any case, that is not
 #     exactly as the base commit has it: untracked, ignored, or modified,
 #     whenever it was planted (an earlier round in the same worktree counts).
 writer_git_suspects() {
@@ -188,21 +208,29 @@ writer_git_suspects() {
   case $git_state_before in file\ *) since=() ;; esac
   ( cd "$cwd" && find . -path ./.git -prune \
       -o \( -iname .git -o -ipath '*/.git/*' \) ${since[@]+"${since[@]}"} -print \
-      -o -iname HEAD -print 2>/dev/null ) \
+      -o \( -iname HEAD -o -iname commondir -o -iname gitdir \) -print 2>/dev/null ) \
   | while IFS= read -r p; do
       p=${p#./}
       case $(printf '%s' "$p" | tr '[:upper:]' '[:lower:]') in
         .git|*/.git|.git/*|*/.git/*)   # report the repository, not each file in it
-          printf '%s\n' "$p" | sed -E 's#^((.*/)?\.[gG][iI][tT])(/.*)?$#\1#' ;;
-        head|*/head)
-          d=$(dirname "$p")
-          [ -d "$cwd/$d/objects" ] && [ -d "$cwd/$d/refs" ] || continue
-          if [ -z "$git_dir" ] \
-             || [ -n "$(wgit status --porcelain --untracked-files=all --ignored=matching -- "$d" 2>/dev/null)" ]; then
-            printf '%s\n' "$d"
-          fi ;;
+          printf '%s\n' "$p" | sed -E 's#^((.*/)?\.[gG][iI][tT])(/.*)?$#\1#'; continue ;;
+        commondir|*/commondir|gitdir|*/gitdir) d=$p ;;
+        *) d=$(dirname "$p")         # HEAD: a gitdir only beside these (any case: APFS)
+           [ -e "$cwd/$d/objects" ] || [ -e "$cwd/$d/refs" ] || [ -e "$cwd/$d/commondir" ] || continue ;;
       esac
+      if [ -z "$git_dir" ] \
+         || [ -n "$(wgit status --porcelain --untracked-files=all --ignored=matching -- "$d" 2>/dev/null)" ]; then
+        printf '%s\n' "$d"
+      fi
     done | sort -u
+}
+
+flag_unsafe() { # <findings>
+  printf 'fusion: NOT committing: the writer left git metadata that git would execute. Inspect by hand before running git in %s:\n%s\n' \
+    "$cwd" "$1" >>"$err_path"
+  printf '%s\n' "$cwd" >>"$unsafe_trees"
+  case $1 in "$GITDIR_CHANGED"*) [ -n "$git_common" ] && printf '%s\n' "$git_common" >>"$unsafe_trees" ;; esac
+  unsafe_git=1
 }
 
 # A parallel writer works on a fusion/<run>/<seat> branch but may not touch .git
@@ -213,17 +241,19 @@ commit_writer_branch() {
   [ "$mode" = write ] || return 0
   local branch bad
   bad=$(writer_git_suspects)
-  if [ -n "$bad" ]; then
-    printf 'fusion: NOT committing: the writer left git metadata that git would execute. Inspect by hand before running git in %s:\n%s\n' \
-      "$cwd" "$bad" >>"$err_path"
-    printf '%s\n' "$cwd" >>"$unsafe_trees"
-    case $bad in "$GITDIR_CHANGED"*) [ -n "$git_common" ] && printf '%s\n' "$git_common" >>"$unsafe_trees" ;; esac
-    unsafe_git=1; return 0
-  fi
+  [ -z "$bad" ] || { flag_unsafe "$bad"; return 0; }
   branch=$(wgit symbolic-ref --short -q HEAD 2>/dev/null) || return 0
   case $branch in fusion/*) ;; *) return 0 ;; esac
   [ -n "$(wgit status --porcelain --ignore-submodules=all 2>/dev/null)" ] || return 0
-  if wgit add -A && wgit commit -q --no-verify -m "fusion: $tag writer output"; then
+  if ! wgit add -A; then
+    printf 'fusion: could not stage the writer output on %s\n' "$branch" >>"$err_path"; return 0
+  fi
+  # Again, now that git has run: a process the writer left behind may have
+  # changed the tree meanwhile. Inside the pi sandbox it still cannot touch any
+  # .git; for agy and codex writers this narrows that race, it cannot close it.
+  bad=$(writer_git_suspects)
+  [ -z "$bad" ] || { flag_unsafe "$bad"; return 0; }
+  if wgit commit -q --no-verify -m "fusion: $tag writer output"; then
     printf 'fusion: committed %s on %s\n' "$(wgit rev-parse --short HEAD)" "$branch" >>"$err_path"
   else
     printf 'fusion: could not commit the writer output on %s\n' "$branch" >>"$err_path"

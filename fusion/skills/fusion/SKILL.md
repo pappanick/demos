@@ -345,8 +345,9 @@ cannot touch `.git`, the runner commits a `fusion/<run>/<seat>` branch for it
 afterwards, hooks off; in a main checkout the judge owns the diff as before.
 Before committing, for every writer (agy and codex too), the runner pins its
 git to the gitdir it found before the run and looks for git metadata the writer
-left: a changed `.git` entry or gitdir config, attributes or hooks, a nested
-`.git`, or a bare-repo layout. If it finds any, it commits nothing, records
+left: a changed `.git` entry, global git config, or gitdir config, attributes,
+hooks or pointers; a nested `.git`; or any other directory git would take for a
+repository. If it finds any, it commits nothing, records
 `SKIPPED (unsafe git metadata)`, and lists the tree (for a gitdir change, the
 whole repository) in `results/unsafe-trees.txt`; `seat.sh` then refuses every
 writer there for the rest of the run. Run no git command in that tree until a

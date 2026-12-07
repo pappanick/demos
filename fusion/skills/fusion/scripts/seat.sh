@@ -124,7 +124,8 @@ wgit() {
       GIT_NO_REPLACE_OBJECTS=1 ${wgit_index:+GIT_INDEX_FILE="$wgit_index"} \
     git -C "$cwd" --git-dir="$git_dir" --work-tree="$cwd" \
     -c core.hooksPath=/dev/null -c core.fsmonitor=false -c commit.gpgsign=false \
-    -c diff.ignoreSubmodules=all -c submodule.recurse=false -c core.quotePath=false "$@"
+    -c diff.ignoreSubmodules=all -c submodule.recurse=false -c core.quotePath=false \
+    -c core.splitIndex=false -c core.untrackedCache=false "$@"
 }
 
 # Type, link target and content of each path: a symlink swapped in for a file
@@ -358,12 +359,7 @@ commit_writer_branch() {
   branch=$(wgit symbolic-ref --short -q HEAD 2>/dev/null) || branch=""
   case $branch in
     fusion/*) ;;
-    *)  # The judge's own checkout: its index is the user's (it may hold their
-        # staging), so it is checked against the snapshot, never reset.
-        if [ -n "$git_dir" ] && { ! now=$(index_listing) || [ "$now" != "$base_index" ]; }; then
-          flag_unsafe "(the writer changed the index: a later commit, checkout or stash would use entries that are not on disk)"
-        fi
-        return 0 ;;
+    *)  restore_user_index; return 0 ;;
   esac
   fusion_commit=""
   commit_fusion_branch "$branch"
@@ -374,6 +370,40 @@ commit_writer_branch() {
   tip=${fusion_commit:-$base_head}
   wgit read-tree ${tip:-"--empty"} 2>/dev/null \
     || printf 'fusion: could not reset the index on %s: run no git there before a human looks\n' "$branch" >>"$err_path"
+}
+
+# The judge's own checkout: its index is the user's and may hold their
+# staging, so it is never reset to a commit. It is rebuilt from the listing
+# taken before the run: entries, stages and skip-worktree or assume-unchanged
+# flags come back exactly, while stat data, extensions (untracked cache,
+# fsmonitor) and a split index the writer left are dropped, so git rehashes
+# every file before calling it clean. A stale entry could otherwise hide a
+# change from `git status` and `git diff`, which is how the judge reviews.
+restore_user_index() {
+  local dir now ok=1
+  [ -n "$git_dir" ] || return 0
+  # Every line must parse, or the rebuild could lose the user's staging.
+  if [ -n "$base_index" ] && printf '%s\n' "$base_index" \
+       | grep -qvE $'^[A-Za-z] [0-7]{6} [0-9a-f]{40}([0-9a-f]{24})? [0-3]\t.'; then
+    flag_unsafe "(the index listing from before the run does not parse, so the index cannot be rebuilt or vouched for)"
+    return 0
+  fi
+  now=$(index_listing 2>/dev/null) || now="(unreadable)"
+  dir=$(mktemp -d "$run_dir/results/.index.XXXXXX") \
+    || { flag_unsafe "(no private index to rebuild the user's: cannot vouch for it)"; return 0; }
+  wgit_index=$dir/index
+  if [ -z "$base_index" ]; then wgit read-tree --empty
+  else
+    printf '%s\n' "$base_index" | sed 's/^[A-Za-z] //' | wgit update-index --index-info \
+      && printf '%s\n' "$base_index" | awk '/^[a-z] /' | cut -f2- | wgit update-index --assume-unchanged --stdin \
+      && printf '%s\n' "$base_index" | awk '/^[Ss] /' | cut -f2- | wgit update-index --skip-worktree --stdin
+  fi 2>>"$err_path" && [ "$(index_listing)" = "$base_index" ] && mv -f -- "$dir/index" "$git_dir/index" || ok=0
+  wgit_index=""; rm -rf -- "$dir"
+  if [ $ok = 0 ]; then
+    flag_unsafe "(could not rebuild the index from its pre-run listing: cannot vouch for it)"; return 0
+  fi
+  [ "$now" = "$base_index" ] \
+    || printf 'fusion: the writer changed the index; rebuilt it from the listing taken before the run\n' >>"$err_path"
 }
 
 commit_fusion_branch() { # <branch>

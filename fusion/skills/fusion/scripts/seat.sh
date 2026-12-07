@@ -106,22 +106,22 @@ have_block() { grep -q '^PANELIST:' "$block_path" 2>/dev/null; }
 # later in the user's. The pi sandbox blocks .git writes; agy's and codex's
 # sandboxes may not. So the runner pins its git to the gitdir it found BEFORE
 # the run, compares that gitdir before and after, and checks the tree.
-seat_tmp=""; runner_tmp=""; write_mark=""; git_dir=""; git_common=""; base_head=""
-git_state_before=""; unsafe_git=""; wgit_index=""
+seat_tmp=""; start_stamp=""; git_dir=""; git_common=""; base_head=""; base_layouts=""
+git_state_before=""; unsafe_git=""
 
 # git on a writer's tree, from outside the sandbox: never rediscovering the
 # repository through the tree's .git, nor its common dir through a commondir
-# file (the writer may have replaced either), without system config, with
-# every pathspec taken literally (a planted path named `[x]` or `:(exclude)x`
-# must not match something else), and with hooks, fsmonitor, signing and
-# submodule recursion off. $wgit_index, when set, replaces the live index.
+# file (the writer may have replaced either), without system config or replace
+# refs, with every pathspec taken literally (a planted path named `[x]` or
+# `:(exclude)x` must not match something else), and with hooks, fsmonitor,
+# signing and submodule recursion off.
 wgit() {
   [ -n "$git_dir" ] || return 1
-  local envs=(GIT_COMMON_DIR="$git_common" GIT_CONFIG_NOSYSTEM=1 GIT_LITERAL_PATHSPECS=1)
-  [ -n "$wgit_index" ] && envs+=(GIT_INDEX_FILE="$wgit_index")
-  env "${envs[@]}" git -C "$cwd" --git-dir="$git_dir" --work-tree="$cwd" \
+  env GIT_COMMON_DIR="$git_common" GIT_CONFIG_NOSYSTEM=1 GIT_LITERAL_PATHSPECS=1 \
+      GIT_NO_REPLACE_OBJECTS=1 \
+    git -C "$cwd" --git-dir="$git_dir" --work-tree="$cwd" \
     -c core.hooksPath=/dev/null -c core.fsmonitor=false -c commit.gpgsign=false \
-    -c diff.ignoreSubmodules=all -c submodule.recurse=false "$@"
+    -c diff.ignoreSubmodules=all -c submodule.recurse=false -c core.quotePath=false "$@"
 }
 
 # Type, link target and content of each path: a symlink swapped in for a file
@@ -158,7 +158,6 @@ git_state() {
 }
 
 seat_cleanup() {
-  case ${runner_tmp##*/} in fusion-runner.??????) [ -d "$runner_tmp" ] && rm -rf -- "$runner_tmp" ;; esac
   [ -n "$seat_tmp" ] && fusion_sandbox_cleanup "$seat_tmp"
 }
 trap seat_cleanup EXIT
@@ -176,21 +175,66 @@ refuse_if_flagged() { # <path>
   record "SKIPPED (unsafe git metadata)" "" "" 0; exit 1
 }
 
-# Before a writer runs, while the tree is still the base: the start time, the
-# repository git finds here, and its state.
+# A tree's entries under every directory holding a file git would take as a
+# gitdir marker (HEAD, commondir, gitdir; any case), one "<mode> <oid>\t<path>"
+# per line. A path holding a newline comes out as an extra "odd" line, so it
+# can never pass for another entry.
+layout_entries() { # <tree-ish>
+  wgit ls-tree -r -z --full-tree "$1" | tr '\0' '\n' | awk '
+    { t = index($0, "\t")
+      if (t == 0) { odd[++nodd] = $0; next }
+      split(substr($0, 1, t - 1), m, " "); meta[++n] = m[1] " " m[3]; path[n] = substr($0, t + 1)
+      k = split(path[n], part, "/"); b = tolower(part[k])
+      if (b == "head" || b == "commondir" || b == "gitdir")
+        dirs[k > 1 ? substr(path[n], 1, length(path[n]) - length(part[k]) - 1) : "."] = 1 }
+    END { for (i = 1; i <= n; i++) for (d in dirs)
+            if (d == "." || index(path[i], d "/") == 1) { print meta[i] "\t" path[i]; break }
+          for (i = 1; i <= nodd; i++) print "odd\t" odd[i] }'
+}
+
+# Before a writer runs, while the tree is still the base, record everything the
+# check compares against, and keep it in this shell, not on disk: a writer
+# outside the pi sandbox (codex may write $TMPDIR) could rewrite a file, and
+# could touch the object store or refs that a later read of the base would use.
 if [ "$mode" = write ]; then
   refuse_if_flagged "$cwd"
-  # The runner's own scratch: outside the writer's sandbox, which may write
-  # only its tree and its own temp dir.
-  runner_tmp=$(mktemp -d "${TMPDIR:-/tmp}/fusion-runner.XXXXXX") \
-    && write_mark=$runner_tmp/start && : >"$write_mark" || write_mark=""
-  base_head=$(git -C "$cwd" rev-parse --verify -q 'HEAD^{commit}' 2>/dev/null) || base_head=""
+  # A second early (over-inclusive is safe), in the one form both BSD and GNU
+  # find take for -newerct; checked here, as a find that cannot read it fails.
+  start_secs=$(( $(date +%s) - 1 ))
+  start_stamp=$(date -u -r "$start_secs" '+%Y-%m-%d %H:%M:%S UTC' 2>/dev/null \
+    || date -u -d "@$start_secs" '+%Y-%m-%d %H:%M:%S UTC' 2>/dev/null) || start_stamp=""
+  find "$cwd" -maxdepth 0 -newerct "$start_stamp" >/dev/null 2>&1 || start_stamp=""
   git_dir=$(git -C "$cwd" rev-parse --absolute-git-dir 2>/dev/null) || git_dir=""
   git_common=$(cd "$cwd" 2>/dev/null && c=$(git rev-parse --git-common-dir 2>/dev/null) \
     && cd "$c" && pwd -P) || git_common=""
   [ -n "$git_common" ] && refuse_if_flagged "$git_common"
+  base_head=$(wgit rev-parse --verify -q 'HEAD^{commit}' 2>/dev/null) || base_head=""
+  if [ -n "$base_head" ]; then
+    base_layouts=$(layout_entries "$base_head") || start_stamp=""   # fail closed
+  fi
   git_state_before=$(git_state)
 fi
+
+# Whether anything at or under <path> differs from the recorded base: an extra,
+# missing or changed file or link, by mode and content, or any empty directory
+# or special file (the base commit has neither; an empty objects/ or refs/ is
+# all git needs to take a directory for a gitdir). Hashes come from the files
+# on disk; nothing is read from the index or the object store.
+dirty_vs_base() { # <path relative to the tree>
+  local want have
+  want=$(printf '%s\n' "$base_layouts" | awk -v d="$1" '
+    { p = substr($0, index($0, "\t") + 1) } p == d || index(p, d "/") == 1' | LC_ALL=C sort)
+  have=$(cd "$cwd" && find "./$1" \( ! -type d -o -empty \) -print 2>/dev/null | sed 's#^\./##' \
+    | while IFS= read -r f; do
+        if [ -L "$f" ]; then
+          printf '120000 %s\t%s\n' "$(printf '%s' "$(readlink "$f")" | wgit hash-object --stdin)" "$f"
+        elif [ -d "$f" ]; then printf 'empty-dir\t%s\n' "$f"
+        elif [ -f "$f" ] && [ -x "$f" ]; then printf '100755 %s\t%s\n' "$(wgit hash-object --no-filters -- "$f")" "$f"
+        elif [ -f "$f" ]; then printf '100644 %s\t%s\n' "$(wgit hash-object --no-filters -- "$f")" "$f"
+        else printf 'special\t%s\n' "$f"; fi
+      done | LC_ALL=C sort)
+  [ "$want" != "$have" ]
+}
 
 # Git metadata a writer left in its tree, one path per line; empty means safe
 # to commit. git runs a repository's config and hooks whenever anyone runs git
@@ -205,44 +249,42 @@ fi
 #     cannot backdate);
 #   - anything git would take for a gitdir, as git itself decides: HEAD beside
 #     objects, refs or a commondir file (which borrows another dir's objects
-#     and refs), and any commondir or gitdir file, in any case, that is not
-#     exactly as the base commit has it: untracked, ignored, or modified,
-#     whenever it was planted (an earlier round in the same worktree counts).
+#     and refs), and any commondir or gitdir file, in any case, unless that
+#     directory is exactly as the base commit has it, by mode and content (an
+#     extra empty directory counts): judged against the snapshot taken before
+#     the run, whenever it was planted (an earlier round in the same worktree
+#     counts). A tree root laid out as a gitdir is always refused.
 writer_git_suspects() {
-  [ -n "$write_mark" ] || { echo "(no start marker: cannot vouch for the tree)"; return; }
+  [ -n "$start_stamp" ] || { echo "(no start time or base snapshot: cannot vouch for the tree)"; return; }
   if [ "$(git_state)" != "$git_state_before" ]; then
     echo "$GITDIR_CHANGED"; return
   fi
-  # "As the base commit has it" means the commit recorded before the run, read
-  # into a fresh index: the writer may have committed, or marked a file
-  # assume-unchanged, to make its plant look clean against the live HEAD/index.
-  if [ -n "$git_dir" ]; then
-    if [ "$(wgit rev-parse --verify -q 'HEAD^{commit}' 2>/dev/null)" != "$base_head" ]; then
-      echo "HEAD (moved during the run: something committed in this tree)"; return
-    fi
-    wgit_index=$runner_tmp/base.index
-    rm -f -- "$wgit_index"
-    wgit read-tree "${base_head:-4b825dc642cb6eb9a060e54bf8d69288fbee4904}" 2>/dev/null \
-      || { echo "(could not read the base commit: cannot vouch for the tree)"; return; }
+  # Writers are told not to commit; one that did would be committing past the
+  # base. Its plant is still judged against the recorded base below.
+  if [ -n "$git_dir" ] \
+     && [ "$(wgit rev-parse --verify -q 'HEAD^{commit}' 2>/dev/null)" != "$base_head" ]; then
+    echo "HEAD (moved during the run: something committed in this tree)"; return
   fi
-  local since=(-cnewer "$write_mark") p d
+  local since=(-newerct "$start_stamp") found p d
   case $git_state_before in file\ *) since=() ;; esac
-  ( cd "$cwd" && find . -path ./.git -prune \
+  # Collected first: a find that fails (unreadable directory, unknown option)
+  # must not read as an empty, clean tree.
+  found=$(cd "$cwd" && find . -path ./.git -prune \
       -o \( -iname .git -o -ipath '*/.git/*' \) ${since[@]+"${since[@]}"} -print \
-      -o \( -iname HEAD -o -iname commondir -o -iname gitdir \) -print 2>/dev/null ) \
-  | while IFS= read -r p; do
+      -o \( -iname HEAD -o -iname commondir -o -iname gitdir \) -print 2>/dev/null) \
+    || { echo "(could not scan the whole tree: cannot vouch for it)"; return; }
+  [ -n "$found" ] || return 0
+  printf '%s\n' "$found" | while IFS= read -r p; do
       p=${p#./}
       case $(printf '%s' "$p" | tr '[:upper:]' '[:lower:]') in
         .git|*/.git|.git/*|*/.git/*)   # report the repository, not each file in it
           printf '%s\n' "$p" | sed -E 's#^((.*/)?\.[gG][iI][tT])(/.*)?$#\1#'; continue ;;
         commondir|*/commondir|gitdir|*/gitdir) d=$p ;;
         *) d=$(dirname "$p")         # HEAD: a gitdir only beside these (any case: APFS)
-           [ -e "$cwd/$d/objects" ] || [ -e "$cwd/$d/refs" ] || [ -e "$cwd/$d/commondir" ] || continue ;;
+           [ -e "$cwd/$d/objects" ] || [ -e "$cwd/$d/refs" ] || [ -e "$cwd/$d/commondir" ] || continue
+           [ "$d" = . ] && { echo ". (the tree's own root is laid out as a gitdir)"; continue; } ;;
       esac
-      if [ -z "$git_dir" ] \
-         || [ -n "$(wgit status --porcelain --untracked-files=all --ignored=matching -- "$d" 2>/dev/null)" ]; then
-        printf '%s\n' "$d"
-      fi
+      if [ -z "$git_dir" ] || dirty_vs_base "$d"; then printf '%s\n' "$d"; fi
     done | sort -u
 }
 

@@ -5,7 +5,7 @@ results, instead of trusting one model alone. You are the **judge**; the panel i
 
 | Panelist | How it runs |
 | --- | --- |
-| Claude Opus (`fusion-opus-panelist`) | Claude Code subagent |
+| Claude Opus (latest, via the `opus` alias) | in Claude Code, the `fusion-opus-panelist` subagent; in any other harness, the `claude` seat (`claude` CLI, your Claude login) |
 | Antigravity (latest `Gemini * Neon (High)`, default `Gemini 4 Neon (High)`) | `agy` CLI |
 | Codex (latest `gpt-*-astra`, default `gpt-6.2-astra`) | `codex` CLI |
 | Kimi (`kimi-k3.1-pro`) | `pi` → OpenCode Go, fallback OpenRouter `moonshotai/kimi-k3.1-pro` |
@@ -51,8 +51,10 @@ Since this repo holds several demos, you can check out only what Fusion needs:
 ### pi and DSH (DeepSeek Harness)
 
 The same skill runs in pi and DSH: the host agent is the judge and drives the
-panelists as headless seats through `scripts/seat.sh`, so there is no Claude
-subagent seat. `fusion/pi/skills/fusion` and `fusion/dsh/skills/fusion` are
+panelists as headless seats through `scripts/seat.sh`. Opus joins as the
+`claude` seat, a headless `claude -p` session on your Claude login (never
+OpenRouter) with no MCP servers, skills or hooks, read-only tools in `plan:` and
+`review:`, and edit tools but no shell as a writer. `fusion/pi/skills/fusion` and `fusion/dsh/skills/fusion` are
 symlinks to `fusion/skills/fusion`. Install with:
 
 ```
@@ -112,7 +114,7 @@ external seats to clear the quorum threshold; `review:` wants two as well.
 
 | Seat | Needs | Seats added |
 | --- | --- | --- |
-| Opus | nothing — ships with the plugin | 1 (but see above) |
+| Opus | nothing in Claude Code (ships with the plugin); elsewhere [`claude`](https://claude.com/claude-code) on `PATH`, logged in | 1 (but see above) |
 | Antigravity | [`agy`](https://antigravity.google) on `PATH` | 1 |
 | Codex | [`codex`](https://github.com/openai/codex) on `PATH` | 1 |
 | Kimi + GLM + Qwen + MiMo + DeepSeek | [`pi`](https://pi.dev) on `PATH`, **plus** OpenCode Go and/or OpenRouter auth in pi (below) | 5 |

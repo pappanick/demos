@@ -77,6 +77,11 @@ MODEL_RE = re.compile(r"openrouter/([\w.-]+/[\w.-]+)")
 GO_MODEL_RE = re.compile(r"opencode-go/([\w.-]+)")
 
 # seat.sh's pinned defaults: the OpenCode Go seat table, then the agy and codex pins.
+# Claude and OpenAI models run only on their own CLIs (claude, codex), never on
+# OpenRouter: a seat on such a route is skipped, not rerouted.
+FORBIDDEN_ROUTE_RE = re.compile(r"openrouter/(?:anthropic|openai)/[\w.-]*")
+FORBIDDEN_VENDORS = ("anthropic", "openai")
+
 SEAT_ROW_RE = re.compile(r"^\s*(\w+)\)\s+go_id=([\w.-]+);\s+vendor=([\w.-]+);", re.MULTILINE)
 PIN_RE = {"agy": re.compile(r'^\s*agy_pinned="([^"]+)"', re.MULTILINE),
           "codex": re.compile(r"^\s*codex_pinned=([\w.-]+)", re.MULTILINE)}
@@ -179,6 +184,16 @@ def main():
                   f"SKILL.md never names {seat}'s pinned default {pin.group(1)!r}")
             check(pin.group(1) in readme_text,
                   f"fusion/README.md never names {seat}'s pinned default {pin.group(1)!r}")
+
+    # --- Claude and OpenAI never ride OpenRouter ---
+    for _, go, vendor in rows:
+        check(vendor not in FORBIDDEN_VENDORS,
+              f"seat.sh would fall back to openrouter/{vendor}/{go} — Claude and "
+              f"OpenAI models run only on their own CLIs")
+    for path, text in ((SEAT, seat_text), (SKILL, skill_text), (PLUGIN_README, readme_text)):
+        for route in sorted(set(FORBIDDEN_ROUTE_RE.findall(text))):
+            check(False, f"{path.relative_to(ROOT)} names {route} — Claude and OpenAI "
+                         f"models run only on their own CLIs, never on OpenRouter")
 
     # --- the one skill: loadable everywhere, reached by every harness ---
     front = FRONTMATTER_RE.match(skill_text)

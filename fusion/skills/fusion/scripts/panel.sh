@@ -6,7 +6,8 @@
 #   panel.sh .fusion/runs/20260101-120000 review kimi glm codex
 #   panel.sh <run-dir> plan -- --timeout 600
 #
-# Default seats: kimi glm qwen mimo deepseek agy codex (FUSION_SEATS overrides).
+# Default seats: kimi glm qwen mimo deepseek agy codex, plus claude outside Claude
+# Code (inside it, the judge seats Opus as a subagent). FUSION_SEATS overrides.
 # Quorum: FUSION_QUORUM, default 3. Prints DEGRADED when fewer seats return blocks.
 #
 # The judge must still read every results/<seat>.md itself. This script never
@@ -26,7 +27,9 @@ while [ $# -gt 0 ]; do
     *) seats+=("$1"); shift ;;
   esac
 done
-[ ${#seats[@]} -eq 0 ] && read -r -a seats <<<"${FUSION_SEATS:-kimi glm qwen mimo deepseek agy codex}"
+default_seats="kimi glm qwen mimo deepseek agy codex"
+[ "${CLAUDECODE:-}" = 1 ] || default_seats="$default_seats claude"
+[ ${#seats[@]} -eq 0 ] && read -r -a seats <<<"${FUSION_SEATS:-$default_seats}"
 extra=("$@")
 
 run_dir=$(cd "$run_dir" && pwd)

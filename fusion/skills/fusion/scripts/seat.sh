@@ -4,7 +4,7 @@
 # Usage:
 #   seat.sh <run-dir> <seat> <plan|review|write> [options]
 #
-# Seats: kimi glm qwen mimo deepseek agy codex
+# Seats: kimi glm qwen mimo deepseek agy codex claude
 # Options:
 #   --cwd DIR        run the seat in DIR (writer worktrees). Default: $PWD
 #   --paste FILE     append FILE verbatim to the seat prompt (rebuttal rounds). Repeatable.
@@ -13,7 +13,7 @@
 #   --timeout SECS   wall-clock cap (default 300)
 #   --tag NAME       status/result label (default: seat name; use for duplicates like agy2)
 #
-# Env overrides: FUSION_AGY_MODEL, FUSION_CODEX_MODEL, FUSION_TIMEOUT,
+# Env overrides: FUSION_AGY_MODEL, FUSION_CODEX_MODEL, FUSION_CLAUDE_MODEL, FUSION_TIMEOUT,
 #   FUSION_RESOLVE_LATEST=0 (skip latest-model lookup; use the pinned defaults below)
 #
 # Model resolution: every opencode and codex seat runs on the NEWEST model in its
@@ -23,7 +23,7 @@
 # a free tier.
 #
 # Output (under <run-dir>): prompts/<seat>.md, results/<seat>.md, results/<seat>.err,
-# results/<seat>.jsonl (pi seats), results/status.tsv (append-only).
+# results/<seat>.jsonl (pi and claude seats), results/status.tsv (append-only).
 # Exit 0 always; read results/status.tsv for the verdict.
 set -uo pipefail
 
@@ -53,9 +53,10 @@ done
 # One spelling per tree (the unsafe-tree list below matches it exactly).
 cwd=$(cd "$cwd" 2>/dev/null && pwd -P) || { echo "seat.sh: no such dir: $cwd" >&2; exit 2; }
 
-# Per-seat default caps: codex is the slowest seat (observed ~190s on a trivial prompt).
+# Per-seat default caps: codex is the slowest seat (observed ~190s on a trivial
+# prompt); claude reads files with tools, so it gets as long.
 if [ -z "$timeout_s" ]; then
-  case $seat in codex) timeout_s=600 ;; *) timeout_s=300 ;; esac
+  case $seat in codex|claude) timeout_s=600 ;; *) timeout_s=300 ;; esac
 fi
 
 run_dir=$(cd "$run_dir" && pwd)
@@ -576,5 +577,48 @@ if [ "$seat" = "codex" ]; then
   [ "$status" = "returned" ] && exit 0 || exit 1
 fi
 
-echo "seat.sh: unknown seat '$seat' (use kimi|glm|qwen|mimo|deepseek|agy|codex)" >&2
+# ---------- claude (Claude Code CLI, the user's own login) ----------
+# The Opus seat for judges other than Claude Code, which seats Opus as its
+# fusion-opus-panelist subagent instead. Never via OpenRouter: if the claude
+# CLI fails, the seat is skipped. A clean session: no MCP servers, skills or
+# slash commands, no saved session, and no hooks (the user's and plugins' hooks
+# would run, and write, in the seat's tree). Claude Code's own permissions
+# confine it: reads and writes outside its cwd, and writes under .git, are
+# denied, as it cannot ask.
+if [ "$seat" = "claude" ]; then
+  claude_model=${FUSION_CLAUDE_MODEL:-opus}   # the alias follows the latest Opus
+  claude_args=(-p --model "$claude_model" --strict-mcp-config --no-session-persistence
+    --disable-slash-commands --settings '{"disableAllHooks":true}' --output-format json)
+  if [ "$mode" = write ]; then
+    # Edits only, no shell, so nothing it starts outlives it; the runner
+    # commits its branch afterwards (commit_writer_branch).
+    claude_args+=(--tools Read,Grep,Glob,Edit,Write --permission-mode acceptEdits
+      --append-system-prompt "$WRITER_NOTE")
+  else
+    claude_args+=(--tools Read,Grep,Glob --permission-mode dontAsk)
+  fi
+  ( cd "$cwd" && env -u CLAUDECODE timeout "$timeout_s" claude "${claude_args[@]}" < "$prompt_path" ) \
+    >"$jsonl_path" 2>>"$err_path"
+  rc=$?
+  jq -r 'select(.is_error | not) | .result // empty' "$jsonl_path" >"$block_path" 2>/dev/null
+  # The model that did the work: background calls may add a smaller one.
+  model=$(jq -r '.modelUsage // {} | to_entries | max_by(.value.outputTokens // 0) | .key // empty' \
+    "$jsonl_path" 2>/dev/null)
+  model=${model:-$claude_model}; provider=anthropic
+  denied=$(jq -r '.permission_denials // [] | length' "$jsonl_path" 2>/dev/null)
+  [ "${denied:-0}" -gt 0 ] 2>/dev/null \
+    && printf 'fusion: claude was denied %s tool call(s): outside its cwd, or under .git\n' "$denied" >>"$err_path"
+  commit_writer_branch
+
+  if [ $rc -eq 124 ]; then status="SKIPPED (TIMEOUT)"
+  elif [ -n "$unsafe_git" ]; then status="SKIPPED (unsafe git metadata)"
+  elif have_block; then status="returned"
+  elif [ $rc -ne 0 ]; then status="SKIPPED (exit $rc)"
+  elif jq -e '.is_error' "$jsonl_path" >/dev/null 2>&1; then status="SKIPPED (claude error)"
+  else status="SKIPPED (no block)"; fi
+  record "$status" "$provider" "$model" "$(wc -c <"$block_path")"
+  [ "$status" = "returned" ] && exit 0 || exit 1
+fi
+
+echo "seat.sh: unknown seat '$seat' (use kimi|glm|qwen|mimo|deepseek|agy|codex|claude)" >&2
 exit 2

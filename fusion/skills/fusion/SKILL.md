@@ -23,17 +23,17 @@ the Claude Code section below say so; everything else applies everywhere.
 | Harness | Invoke | Judge | Claude seat |
 | --- | --- | --- | --- |
 | Claude Code | `/fusion:fusion <mode>: <task>` | this session | `fusion-opus-panelist` subagent (see Claude Code) |
-| pi | `/skill:fusion <mode>: <task>` | the session model | none |
-| DSH | `/fusion` from the `/` menu | the profile's model | none |
-| Codex | `$fusion <mode>: <task>` | the session model | none |
-| opencode | `/fusion <mode>: <task>` | the session model | none |
+| pi | `/skill:fusion <mode>: <task>` | the session model | the `claude` seat |
+| DSH | `/fusion` from the `/` menu | the profile's model | the `claude` seat |
+| Codex | `$fusion <mode>: <task>` | the session model | the `claude` seat |
+| opencode | `/fusion <mode>: <task>` | the session model | the `claude` seat |
 
 The session's own model is the judge — no seat may outrank it. On pi, expect
 `openrouter/deepseek/deepseek-v4.1-flash-1017`; check `PI_MODEL` and
 `PI_PROVIDER` and, if it differs, say so once before continuing. Elsewhere the
 active model is fine as configured. Outside Claude Code every seat runs through
-`scripts/seat.sh`; in Codex, the `codex` seat is a separate headless session
-with its own context, not the judge. Codex reads `agents/openai.yaml` beside
+`scripts/seat.sh`, Opus included as the `claude` seat; in Codex, the `codex`
+seat is a separate headless session with its own context, not the judge. Codex reads `agents/openai.yaml` beside
 this file, which keeps the skill explicit-only there too.
 
 **Scripts.** `scripts/` sits beside this file (Claude Code prints the skill's
@@ -69,15 +69,17 @@ timeouts, stderr capture, and provider attribution.
 | `agy` | `agy` CLI | latest `Gemini * Neon (High)` (default `Gemini 4 Neon (High)`), sandboxed, tool-less, empty scratch cwd |
 | `codex` | `codex` CLI | latest `gpt-*-astra` (default `gpt-6.2-astra`), `-s read-only` |
 | `opus` | Claude Code subagent | `fusion-opus-panelist`, the `opus` alias (latest Opus) — Claude Code only |
+| `claude` | `claude` CLI (`claude -p`) | the `opus` alias (latest Opus), `Read,Grep,Glob` (plus `Edit,Write` as a writer, never a shell), no MCP, skills or hooks — every harness but Claude Code |
 
 **Always latest.** The IDs above are pinned defaults. `seat.sh` resolves every
 pi seat to the newest model in its family and tier at call time (the OpenCode
 Go public model list), agy to the newest `Gemini <ver> Neon (High)` in
 `agy models`, and Codex to the highest `gpt-*-astra` in
-`~/.codex/models_cache.json`; if the resolved model fails for a provider reason it
-retries the pinned default, then OpenRouter. Tier never changes (a `-max` seat
+`~/.codex/models_cache.json`, and runs `claude` on the `opus` alias, which Claude
+Code itself keeps on the latest Opus; if the resolved model fails for a provider
+reason it retries the pinned default, then OpenRouter (pi seats only). Tier never changes (a `-max` seat
 never resolves to `-flash`; agy stays on Neon at High effort).
-`FUSION_AGY_MODEL` / `FUSION_CODEX_MODEL` override one seat;
+`FUSION_AGY_MODEL` / `FUSION_CODEX_MODEL` / `FUSION_CLAUDE_MODEL` override one seat;
 `FUSION_RESOLVE_LATEST=0` pins everything. Report the resolved models from
 `results/status.tsv`, and tell the user when one is newer than its pinned default.
 
@@ -101,7 +103,14 @@ OpenCode Go quota, and one account's region settings. When one fails for one of
 those reasons expect the others to follow, and remember that losing this whole
 sub-panel at once can cross the DEGRADED threshold on its own.
 
-agy and codex are the subscription seats. agy has no hard read-only mode, and
+`claude` runs on the user's own Claude login and never through OpenRouter: if
+the CLI fails, the seat is skipped. It gets no MCP servers, skills, slash
+commands or hooks (the user's and plugins' hooks would run, and write, in its
+tree), and Claude Code's own permissions keep its reads and writes inside its
+cwd and its writes out of `.git`. `panel.sh` adds it to the default seats
+everywhere except inside Claude Code, which seats Opus as its subagent.
+
+agy and codex are the other subscription seats. agy has no hard read-only mode, and
 its `--mode plan` is no substitute (a no-op beside `--disable-slash-commands`;
 without that flag it drafts an implementation plan instead of answering). In
 plan/review the script relies on what does hold: headless agy auto-denies every
@@ -125,7 +134,7 @@ unequal conclusions that the judge will misread as disagreement between models.
 `execute parallel` use the full panel — diverse priors and diverse
 implementations are the product. `review` of a diff under ~200 changed lines uses
 three seats (in Claude Code: `opus` plus two CLI seats; elsewhere any three, e.g.
-`kimi glm codex`); `execute serial` uses the writer plus two reviewers. Eight
+`claude kimi codex`); `execute serial` uses the writer plus two reviewers. Eight
 seats on a ten-line diff costs more judge labor than doing the review, which is
 how this skill gets abandoned for the cases it should serve daily. State the size
 chosen and why in `LEDGER.md`. Never pad to the full panel for symmetry.
@@ -337,7 +346,8 @@ Claude Code — `fusion-opus-panelist`.
 
 A CLI writer runs as
 `seat.sh <run-dir> <seat> write --cwd <checkout>` (codex gets
-`workspace-write`). A pi writer keeps its shell so it can run tests, but on macOS
+`workspace-write`; claude gets `Read,Grep,Glob,Edit,Write` with edits
+auto-accepted, and no shell). A pi writer keeps its shell so it can run tests, but on macOS
 it runs inside `sandbox-exec` (`scripts/sandbox.sh`) with a clean environment
 (an allowlist: no tokens, no `SSH_AUTH_SOCK`). It can write only its `--cwd`
 (never a `.git`, at any depth) and a private temp dir that also holds its build

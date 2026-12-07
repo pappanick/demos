@@ -108,10 +108,11 @@ those reasons expect the others to follow, and remember that losing this whole
 sub-panel at once can cross the DEGRADED threshold on its own.
 
 `claude` runs on the user's own Claude login and never through OpenRouter: if
-the CLI fails, the seat is skipped. It gets no MCP servers, skills, slash
-commands or hooks (the user's and plugins' hooks would run, and write, in its
-tree), and Claude Code's own permissions keep its reads and writes inside its
-cwd and its writes out of `.git`. `panel.sh` adds it to the default seats
+the CLI fails, the seat is skipped. It runs `--restricted --safe-mode`: no
+settings files from its tree or the user (an earlier writer could have planted a
+`.claude/settings.json`), no CLAUDE.md, plugins, hooks, MCP servers or skills;
+its file tools stay inside its cwd, and writes to settings, git and tool-config
+files are denied. `panel.sh` adds it to the default seats
 everywhere except inside Claude Code, which seats Opus as its subagent.
 
 agy and codex are the other subscription seats. agy has no hard read-only mode, and

@@ -52,9 +52,10 @@ Since this repo holds several demos, you can check out only what Fusion needs:
 
 The same skill runs in pi and DSH: the host agent is the judge and drives the
 panelists as headless seats through `scripts/seat.sh`. Opus joins as the
-`claude` seat, a headless `claude -p` session on your Claude login (never
-OpenRouter) with no MCP servers, skills or hooks, read-only tools in `plan:` and
-`review:`, and edit tools but no shell as a writer. `fusion/pi/skills/fusion` and `fusion/dsh/skills/fusion` are
+`claude` seat, a headless `claude -p --restricted --safe-mode` session on your
+Claude login (never OpenRouter): no settings files, CLAUDE.md, plugins, MCP
+servers, skills or hooks, read-only tools in `plan:` and `review:`, and edit
+tools but no shell as a writer, which cannot write settings, git or tool config. `fusion/pi/skills/fusion` and `fusion/dsh/skills/fusion` are
 symlinks to `fusion/skills/fusion`. Install with:
 
 ```

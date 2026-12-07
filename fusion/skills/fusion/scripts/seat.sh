@@ -605,15 +605,21 @@ fi
 # ---------- claude (Claude Code CLI, the user's own login) ----------
 # The Opus seat for judges other than Claude Code, which seats Opus as its
 # fusion-opus-panelist subagent instead. Never via OpenRouter: if the claude
-# CLI fails, the seat is skipped. A clean session: no MCP servers, skills or
-# slash commands, no saved session, and no hooks (the user's and plugins' hooks
-# would run, and write, in the seat's tree). Claude Code's own permissions
-# confine it: reads and writes outside its cwd, and writes under .git, are
-# denied, as it cannot ask.
+# CLI fails, the seat is skipped. Its cwd is a tree an earlier writer may have
+# touched, so nothing there is loaded:
+#   --restricted  no user, project or local settings files (a planted
+#                 .claude/settings.json could name an apiKeyHelper, env, hooks
+#                 or permissions), file tools confined to the cwd, and writes to
+#                 settings, git and tool-config files denied, as -p cannot ask;
+#   --safe-mode   no CLAUDE.md, plugins, hooks, MCP servers or custom agents,
+#                 while the user's own login still works (--bare would drop it);
+# and no saved session, slash commands or skills. The pi writer's sandbox-exec
+# cannot hold it: that profile denies the Keychain the login lives in.
 if [ "$seat" = "claude" ]; then
   claude_model=${FUSION_CLAUDE_MODEL:-opus}   # the alias follows the latest Opus
-  claude_args=(-p --model "$claude_model" --strict-mcp-config --no-session-persistence
-    --disable-slash-commands --settings '{"disableAllHooks":true}' --output-format json)
+  claude_args=(-p --model "$claude_model" --restricted --safe-mode --strict-mcp-config
+    --no-session-persistence --disable-slash-commands --settings '{"disableAllHooks":true}'
+    --output-format json)
   if [ "$mode" = write ]; then
     # Edits only, no shell, so nothing it starts outlives it; the runner
     # commits its branch afterwards (commit_writer_branch).
@@ -630,9 +636,10 @@ if [ "$seat" = "claude" ]; then
   model=$(jq -r '.modelUsage // {} | to_entries | max_by(.value.outputTokens // 0) | .key // empty' \
     "$jsonl_path" 2>/dev/null)
   model=${model:-$claude_model}; provider=anthropic
-  denied=$(jq -r '.permission_denials // [] | length' "$jsonl_path" 2>/dev/null)
-  [ "${denied:-0}" -gt 0 ] 2>/dev/null \
-    && printf 'fusion: claude was denied %s tool call(s): outside its cwd, or under .git\n' "$denied" >>"$err_path"
+  denied=$(jq -r '.permission_denials // [] | map(.tool_input.file_path // .tool_name) | join(", ")' \
+    "$jsonl_path" 2>/dev/null)
+  [ -z "$denied" ] \
+    || printf 'fusion: claude was denied (outside its cwd, or settings, git or tool config): %s\n' "$denied" >>"$err_path"
   commit_writer_branch
 
   if [ $rc -eq 124 ]; then status="SKIPPED (TIMEOUT)"

@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Enable with: git config core.hooksPath .githooks
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+python3 scripts/check-consistency.py
+for f in fusion/skills/fusion/scripts/*.sh; do bash -n "$f"; done

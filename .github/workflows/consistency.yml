@@ -15,3 +15,5 @@ jobs:
           python-version: "3.12"
       - name: Manifests parse and model IDs agree across files
         run: python3 scripts/check-consistency.py
+      - name: Shell scripts parse
+        run: for f in fusion/skills/fusion/scripts/*.sh; do bash -n "$f" || exit 1; done

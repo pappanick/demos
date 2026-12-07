@@ -165,16 +165,21 @@ git_state() {
 # opens in a tree, before anyone reads a diff (hooks, apiKeyHelper and MCP
 # servers in .claude/ and .mcp.json, pi extensions in .pi/, folder-open tasks
 # in .vscode/, direnv's .envrc, and the like). Every one in the tree, at any
-# depth and in any case, with each file's type, link target and content. No
-# git: this runs after the writer, too. Fails if the tree cannot be read.
-CONFIG_NAMES=(.claude .mcp.json .pi .codex .gemini .agents .dsh .opencode opencode.json opencode.jsonc .envrc .vscode)
+# depth and in any case, with each file's type, link target and content
+# (symlinked directories followed). No git: this runs after the writer, too.
+# Fails if the tree cannot be read. Not covered: other files such config runs
+# (a hook's script, package.json scripts); review the diff before opening a tool.
+CONFIG_NAMES=(.claude .mcp.json .pi .codex .gemini .agents .dsh .opencode opencode.json opencode.jsonc
+  .cursor .windsurf .continue .kiro .amazonq .roo .zed .idea .vscode '*.code-workspace' .devcontainer
+  .envrc .mise mise.toml .mise.toml mise.local.toml .tool-versions
+  .husky .githooks .pre-commit-config.yaml lefthook.yml .lefthook.yml lefthook-local.yml .aider.conf.yml)
 config_state() {
   local names=() n tops
   for n in "${CONFIG_NAMES[@]}"; do names+=(${names[@]+-o} -iname "$n"); done
   tops=$(cd "$cwd" && find . -path ./.git -prune -o \( "${names[@]}" \) -prune -print 2>/dev/null) || return 1
   [ -n "$tops" ] || return 0
   ( cd "$cwd" && printf '%s\n' "$tops" | while IFS= read -r t; do
-      find "$t" \( ! -type d -o -empty \) -print 2>/dev/null || echo "unreadable $t"
+      find -L "$t" \( ! -type d -o -empty \) -print 2>/dev/null || echo "unreadable $t"
     done | LC_ALL=C sort | while IFS= read -r f; do fingerprint "$f"; done )
 }
 
@@ -219,7 +224,8 @@ layout_entries() { # <tree-ish>
 
 # The index as git would use it: mode, object, stage, path, and the flags that
 # make git keep an entry whatever the disk holds (skip-worktree, assume-unchanged).
-index_listing() { wgit ls-files -s -v -z | tr '\0' '\n'; }
+# A newline in a path comes out as \001, which the rebuild refuses.
+index_listing() { wgit ls-files -s -v -z | tr '\n\0' '\001\n'; }
 
 # Before a writer runs, while the tree is still the base, record everything the
 # check compares against, and keep it in this shell, not on disk: a writer
@@ -296,11 +302,17 @@ writer_git_suspects() {
   if ! cfg=$(config_state); then
     echo "(could not read the tree's agent and editor config: cannot vouch for it)"; return
   fi
-  if [ "$cfg" != "$config_before" ]; then
-    printf '%s\n%s\n' "$config_before" "$cfg" | LC_ALL=C sort | uniq -u | awk 'NF {print $2}' | sort -u \
-      | sed 's/$/ (agent or editor config changed during the run: a tool runs it when a session opens here)/'
+  if [ "$cfg" != "$config_before" ]; then   # decided here; the paths below are detail only
+    echo "(agent or editor config changed during the run: a tool runs it when a session opens here)"
+    printf '%s\n%s\n' "$config_before" "$cfg" | LC_ALL=C sort | uniq -u | awk 'NF {print $2}' | sort -u
     return
   fi
+  # Every listing here is one path per line: a name holding a newline could
+  # split into two, so such a tree is not vouched for at all.
+  local odd
+  odd=$(cd "$cwd" && find . -path ./.git -prune -o -name $'*\n*' -print -quit 2>/dev/null) \
+    || { echo "(could not scan the whole tree: cannot vouch for it)"; return; }
+  [ -z "$odd" ] || { echo "(a file name in the tree holds a newline: cannot vouch for it)"; return; }
   # Writers are told not to commit; one that did would be committing past the
   # base. Its plant is still judged against the recorded base below.
   if [ -n "$git_dir" ] \
@@ -384,12 +396,16 @@ restore_user_index() {
   [ -n "$git_dir" ] || return 0
   # Every line must parse, or the rebuild could lose the user's staging.
   if [ -n "$base_index" ] && printf '%s\n' "$base_index" \
-       | grep -qvE $'^[A-Za-z] [0-7]{6} [0-9a-f]{40}([0-9a-f]{24})? [0-3]\t.'; then
+       | LC_ALL=C grep -qvE $'^[A-Za-z] [0-7]{6} [0-9a-f]{40}([0-9a-f]{24})? [0-3]\t[^\001]+$'; then
     flag_unsafe "(the index listing from before the run does not parse, so the index cannot be rebuilt or vouched for)"
     return 0
   fi
+  if [ -L "$git_dir/index" ] || { [ -e "$git_dir/index" ] && [ ! -f "$git_dir/index" ]; }; then
+    flag_unsafe "(the index is not a regular file: cannot vouch for it)"; return 0
+  fi
   now=$(index_listing 2>/dev/null) || now="(unreadable)"
-  dir=$(mktemp -d "$run_dir/results/.index.XXXXXX") \
+  # Built inside the gitdir, which no sandboxed writer can reach, then renamed.
+  dir=$(mktemp -d "$git_dir/fusion-index.XXXXXX") \
     || { flag_unsafe "(no private index to rebuild the user's: cannot vouch for it)"; return 0; }
   wgit_index=$dir/index
   if [ -z "$base_index" ]; then wgit read-tree --empty
@@ -399,6 +415,7 @@ restore_user_index() {
       && printf '%s\n' "$base_index" | awk '/^[Ss] /' | cut -f2- | wgit update-index --skip-worktree --stdin
   fi 2>>"$err_path" && [ "$(index_listing)" = "$base_index" ] && mv -f -- "$dir/index" "$git_dir/index" || ok=0
   wgit_index=""; rm -rf -- "$dir"
+  [ $ok = 1 ] && [ ! -L "$git_dir/index" ] && [ "$(index_listing)" = "$base_index" ] || ok=0
   if [ $ok = 0 ]; then
     flag_unsafe "(could not rebuild the index from its pre-run listing: cannot vouch for it)"; return 0
   fi
@@ -412,8 +429,8 @@ commit_fusion_branch() { # <branch>
   # an entry there can be marked skip-worktree or assume-unchanged, or carry
   # stat data that makes git skip rehashing the file, and so commit content that
   # is not on disk. From a fresh index git hashes every file it stages. Made
-  # only now, after the writer has returned, outside its tree.
-  idx_dir=$(mktemp -d "$run_dir/results/.index.XXXXXX") \
+  # only now, after the writer has returned, inside the gitdir (out of its reach).
+  idx_dir=$(mktemp -d "$git_dir/fusion-index.XXXXXX") \
     || { printf 'fusion: no private index for %s\n' "$branch" >>"$err_path"; return 0; }
   wgit_index=$idx_dir/index
   if ! wgit read-tree ${base_head:-"--empty"} 2>>"$err_path" || ! wgit add -A 2>>"$err_path" \

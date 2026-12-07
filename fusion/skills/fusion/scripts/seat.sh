@@ -202,12 +202,14 @@ layout_entries() { # <tree-ish>
 # could touch the object store or refs that a later read of the base would use.
 if [ "$mode" = write ]; then
   refuse_if_flagged "$cwd"
-  # A second early (over-inclusive is safe), in the one form both BSD and GNU
-  # find take for -newerct; checked here, as a find that cannot read it fails.
-  start_secs=$(( $(date +%s) - 1 ))
-  start_stamp=$(date -u -r "$start_secs" '+%Y-%m-%d %H:%M:%S UTC' 2>/dev/null \
-    || date -u -d "@$start_secs" '+%Y-%m-%d %H:%M:%S UTC' 2>/dev/null) || start_stamp=""
-  find "$cwd" -maxdepth 0 -newerct "$start_stamp" >/dev/null 2>&1 || start_stamp=""
+  # The start time as a UTC date, the one form BSD and GNU find both read for
+  # -newerct, taken a whole second before the writer can start (a filesystem
+  # may keep whole seconds only). Then proven: a file made after it must count
+  # as newer, or the stamp is dropped and nothing is vouched for.
+  start_stamp=$(date -u '+%Y-%m-%d %H:%M:%S UTC'); sleep 1
+  stamp_probe=$(mktemp "$run_dir/results/.stamp-probe.XXXXXX") \
+    && [ -n "$(find "$stamp_probe" -newerct "$start_stamp" 2>/dev/null)" ] || start_stamp=""
+  rm -f -- "$stamp_probe"
   git_dir=$(git -C "$cwd" rev-parse --absolute-git-dir 2>/dev/null) || git_dir=""
   git_common=$(cd "$cwd" 2>/dev/null && c=$(git rev-parse --git-common-dir 2>/dev/null) \
     && cd "$c" && pwd -P) || git_common=""

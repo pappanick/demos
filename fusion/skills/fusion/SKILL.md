@@ -41,7 +41,11 @@ base directory when it loads it). Always call the scripts by absolute path:
 `<skill-dir>/scripts/panel.sh`, `<skill-dir>/scripts/seat.sh`. A full panel can
 run ten minutes (codex alone is capped at 600s), past most harnesses' default
 command timeout — run `panel.sh` in the background where the harness supports
-it, and read `results/status.tsv` when it ends.
+it, and read `results/status.tsv` when it ends. Before a full panel, or when a
+seat skips, `panel.sh --check [seats...]` reports in seconds, without spending a
+token, which seats would run: CLIs and logins, the model each would resolve to,
+pi's OpenRouter fallback, and agy's write guard. It cannot see a provider's
+remaining quota.
 
 The user text after the invocation is the task. Determine mode from the prefix:
 

@@ -139,6 +139,18 @@ panelist is skipped and noted in the ledger, never swapped for a different model
 When a seat resolves to a model newer than pi's catalog knows, run
 `pi update --models`, or its OpenRouter fallback fails as model-not-found.
 
+To see which seats would run, without spending a token:
+
+```
+<skill-dir>/scripts/panel.sh --check            # every default seat
+<skill-dir>/scripts/panel.sh --check kimi codex # just these
+```
+
+It checks each CLI and login, the model each seat would resolve to, pi's
+OpenRouter fallback and catalog, agy's write guard, and the host (the writer
+sandbox, `safe.bareRepository`). FAIL means that seat would be skipped; it exits
+1 on any. It cannot see a provider's remaining quota.
+
 ## Modes
 
 Invoke with a prefix after `/fusion:fusion`:

@@ -178,8 +178,11 @@ fusion/
 ├── .claude-plugin/plugin.json          # plugin manifest
 ├── skills/fusion/SKILL.md              # the protocol (judge instructions), every harness
 ├── skills/fusion/scripts/              # seat.sh (one seat), panel.sh (panel), sandbox.sh
+├── skills/fusion/agents/openai.yaml    # Codex: keep the skill explicit-only
 ├── pi/skills/fusion                    # symlink to skills/fusion, for pi
 ├── dsh/skills/fusion                   # symlink to skills/fusion, for DSH
+├── codex/skills/fusion                 # symlink to skills/fusion, for Codex
+├── opencode/skills/fusion              # symlink to skills/fusion, for opencode
 ├── agents/fusion-opus-panelist.md      # Claude Opus seat
 ├── archive/fusion-fable-panelist.md    # Claude Fable 5 seat (archived, not loaded)
 ```

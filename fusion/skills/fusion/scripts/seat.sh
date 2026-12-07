@@ -106,7 +106,7 @@ have_block() { grep -q '^PANELIST:' "$block_path" 2>/dev/null; }
 # later in the user's. The pi sandbox blocks .git writes; agy's and codex's
 # sandboxes may not. So the runner pins its git to the gitdir it found BEFORE
 # the run, compares that gitdir before and after, and checks the tree.
-seat_tmp=""; start_stamp=""; git_dir=""; git_common=""; base_head=""; base_layouts=""
+seat_tmp=""; start_stamp=""; git_dir=""; git_common=""; base_head=""; base_layouts=""; base_flags=""
 git_state_before=""; unsafe_git=""
 
 # git on a writer's tree, from outside the sandbox: never rediscovering the
@@ -196,6 +196,10 @@ layout_entries() { # <tree-ish>
           for (i = 1; i <= nodd; i++) print "odd\t" odd[i] }'
 }
 
+# Index entries marked skip-worktree or assume-unchanged: git keeps such an
+# entry, and commits it, whatever is (or is not) on disk.
+index_flags() { wgit ls-files -v -z | tr '\0' '\n' | awk '!/^H /'; }
+
 # Before a writer runs, while the tree is still the base, record everything the
 # check compares against, and keep it in this shell, not on disk: a writer
 # outside the pi sandbox (codex may write $TMPDIR) could rewrite a file, and
@@ -218,6 +222,7 @@ if [ "$mode" = write ]; then
   if [ -n "$base_head" ]; then
     base_layouts=$(layout_entries "$base_head") || start_stamp=""   # fail closed
   fi
+  [ -z "$git_dir" ] || base_flags=$(index_flags) || start_stamp=""
   git_state_before=$(git_state)
 fi
 
@@ -288,7 +293,15 @@ writer_git_suspects() {
         commondir|*/commondir|gitdir|*/gitdir) d=$p ;;
         *) d=$(dirname "$p")         # HEAD: a gitdir only beside these (any case: APFS)
            [ -e "$cwd/$d/objects" ] || [ -e "$cwd/$d/refs" ] || [ -e "$cwd/$d/commondir" ] || continue
-           [ "$d" = . ] && { echo ". (the tree's own root is laid out as a gitdir)"; continue; } ;;
+           [ "$d" = . ] && { echo ". (the tree's own root is laid out as a gitdir)"; continue; }
+           # One that can reach outside itself is refused even when it is exactly
+           # the base's: a commondir file, a config (which can include files or
+           # name a hooks path) or any symlink, as what it points at may be the
+           # writer's. A tracked repository fixture with a config counts.
+           if [ -n "$(find "$cwd/$d" -maxdepth 1 \( -iname commondir -o -iname config \
+                        -o -iname config.worktree \) -print 2>/dev/null)$(find "$cwd/$d" -type l -print 2>/dev/null)" ]; then
+             printf '%s (laid out as a repository whose commondir, config or symlinks reach outside it)\n' "$d"; continue
+           fi ;;
       esac
       if [ -z "$git_dir" ] || dirty_vs_base "$d"; then printf '%s\n' "$d"; fi
     done | sort -u
@@ -326,12 +339,20 @@ commit_writer_branch() {
   # Commit exactly the tree checked here. The index is the writer's too: an
   # entry marked skip-worktree or assume-unchanged reaches the commit with no
   # file on disk, so the tree itself may hold no git metadata the base lacks.
-  local tree commit msg="fusion: $tag writer output"
+  local tree layouts commit msg="fusion: $tag writer output"
   if ! tree=$(wgit write-tree 2>/dev/null); then
     printf 'fusion: could not write the tree on %s\n' "$branch" >>"$err_path"; return 0
   fi
-  if [ "$(layout_entries "$tree")" != "$base_layouts" ]; then
+  # A listing that fails must not read as "no git metadata" (pipefail is on).
+  if ! layouts=$(layout_entries "$tree" 2>/dev/null); then
+    flag_unsafe "(could not list the tree to be committed: cannot vouch for it)"; return 0
+  fi
+  if [ "$layouts" != "$base_layouts" ]; then
     flag_unsafe "(the index would commit a gitdir layout, a .git path or a submodule the base commit does not have)"
+    return 0
+  fi
+  if ! bad=$(index_flags) || [ "$bad" != "$base_flags" ]; then
+    flag_unsafe "(the index gained skip-worktree or assume-unchanged entries: it could commit files that are not on disk)"
     return 0
   fi
   if commit=$(wgit commit-tree "$tree" ${base_head:+-p "$base_head"} -m "$msg" 2>/dev/null) \

@@ -76,12 +76,21 @@ Note that the five OpenCode Go seats run through the `pi` CLI: on a box with DSH
 no `pi`, they degrade to skips (agy and codex still run). That is a property of
 the shared seat script, not of DSH.
 
-### Codex
+### Codex and opencode
 
-No Codex variant yet — `fusion/codex/` does not exist, so `install.sh` installs
-nothing for it. When it lands, it is one directory plus a `codex)` case in the
-installer, and CI (`scripts/check-consistency.py`) will enforce that it links
-the one skill.
+The same skill, linked the same way:
+
+```
+~/demos/install.sh --harness codex      # -> $CODEX_HOME/skills/fusion (~/.codex)
+~/demos/install.sh --harness opencode   # -> ~/.config/opencode/skills/fusion
+```
+
+Invoke it as `$fusion <mode>: <task>` in Codex and `/fusion <mode>: <task>` in
+opencode. It stays explicit-only in both: opencode honours
+`disable-model-invocation`, and Codex reads `agents/openai.yaml` beside the
+skill, which sets `allow_implicit_invocation: false`. As in pi, the session is
+the judge and every seat runs through `scripts/seat.sh`. In Codex the `codex`
+seat is still a separate headless session with its own context.
 
 ### What you get with nothing else installed
 

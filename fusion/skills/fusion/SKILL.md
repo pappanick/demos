@@ -4,7 +4,7 @@ description: "Run a local Fusion panel with this session as judge: Kimi, GLM, Qw
 disable-model-invocation: true
 license: MIT
 metadata:
-  harnesses: claude-code, pi, dsh
+  harnesses: claude-code, pi, dsh, codex, opencode
 ---
 
 # Fusion
@@ -25,11 +25,16 @@ the Claude Code section below say so; everything else applies everywhere.
 | Claude Code | `/fusion:fusion <mode>: <task>` | this session | `fusion-opus-panelist` subagent (see Claude Code) |
 | pi | `/skill:fusion <mode>: <task>` | the session model | none |
 | DSH | `/fusion` from the `/` menu | the profile's model | none |
+| Codex | `$fusion <mode>: <task>` | the session model | none |
+| opencode | `/fusion <mode>: <task>` | the session model | none |
 
 The session's own model is the judge — no seat may outrank it. On pi, expect
 `openrouter/deepseek/deepseek-v4.1-flash-1017`; check `PI_MODEL` and
-`PI_PROVIDER` and, if it differs, say so once before continuing. On DSH and
-Claude Code the active model is fine as configured.
+`PI_PROVIDER` and, if it differs, say so once before continuing. Elsewhere the
+active model is fine as configured. Outside Claude Code every seat runs through
+`scripts/seat.sh`; in Codex, the `codex` seat is a separate headless session
+with its own context, not the judge. Codex reads `agents/openai.yaml` beside
+this file, which keeps the skill explicit-only there too.
 
 **Scripts.** `scripts/` sits beside this file (Claude Code prints the skill's
 base directory when it loads it). Always call the scripts by absolute path:

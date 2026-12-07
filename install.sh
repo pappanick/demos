@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install demos skills into local agent harnesses (pi, codex, ...).
+# Install demos skills into local agent harnesses (pi, dsh, codex, opencode).
 #
 # A skill is written once, in the Claude Code plugin layout; every other harness
 # gets a symlink to it. The layout convention is:
@@ -11,6 +11,8 @@
 #   fusion/skills/fusion/                   -> Claude Code (plugin marketplace)
 #   fusion/pi/skills/fusion                 -> $PI_CODING_AGENT_DIR/skills/fusion
 #   fusion/dsh/skills/fusion                -> $DSH_HOME/skills/fusion (DeepSeek Harness)
+#   fusion/codex/skills/fusion              -> $CODEX_HOME/skills/fusion
+#   fusion/opencode/skills/fusion           -> $XDG_CONFIG_HOME/opencode/skills/fusion
 #
 # Usage:
 #   ./install.sh                      link every harness skill found (skips
@@ -29,6 +31,7 @@
 #   PI_CODING_AGENT_DIR   pi config dir (default: ~/.pi/agent)
 #   CODEX_HOME      codex config dir (default: ~/.codex)
 #   DSH_HOME        DeepSeek Harness config dir (default: ~/.dsh)
+#   XDG_CONFIG_HOME opencode's config lives in $XDG_CONFIG_HOME/opencode (default: ~/.config)
 #
 # Nothing outside this repo and the target harness skill dirs is touched.
 set -uo pipefail
@@ -74,6 +77,7 @@ skills_dir_for() {
     pi)    printf '%s/skills\n' "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}" ;;
     codex) printf '%s/skills\n' "${CODEX_HOME:-$HOME/.codex}" ;;
     dsh)   printf '%s/skills\n' "${DSH_HOME:-$HOME/.dsh}" ;;
+    opencode) printf '%s/opencode/skills\n' "${XDG_CONFIG_HOME:-$HOME/.config}" ;;
     *)     return 1 ;;
   esac
 }

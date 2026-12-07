@@ -1,0 +1,8 @@
+# Codex reads this beside SKILL.md. Fusion starts a whole panel of paid model
+# sessions, so it runs only when invoked as `$fusion`, never on the model's
+# own initiative (Codex's equivalent of disable-model-invocation).
+interface:
+  display_name: "Fusion"
+  short_description: "Multi-model panel with this session as judge"
+policy:
+  allow_implicit_invocation: false

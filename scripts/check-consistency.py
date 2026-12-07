@@ -43,7 +43,7 @@ SEAT = SCRIPTS / "seat.sh"
 INSTALLER = ROOT / "install.sh"
 # Harnesses install.sh knows how to link into. Adding <plugin>/<harness>/skills/
 # without teaching the installer about the harness silently ships dead weight.
-KNOWN_HARNESSES = ("pi", "dsh", "codex")
+KNOWN_HARNESSES = ("pi", "dsh", "codex", "opencode")
 FRONTMATTER_RE = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
 NAME_RE = re.compile(r"^name:\s*(\S+)\s*$", re.MULTILINE)
 ROSTER_RE = re.compile(r"^## Panel Roster\n(.*?)(?=^## )", re.DOTALL | re.MULTILINE)

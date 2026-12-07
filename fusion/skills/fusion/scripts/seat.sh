@@ -108,7 +108,7 @@ have_block() { grep -q '^PANELIST:' "$block_path" 2>/dev/null; }
 # sandboxes may not. So the runner pins its git to the gitdir it found BEFORE
 # the run, compares that gitdir before and after, and checks the tree.
 fusion_commit=""; seat_tmp=""; start_stamp=""; git_dir=""; git_common=""; base_head=""; base_layouts=""; wgit_index=""
-base_index=""
+base_index=""; config_before=""
 git_state_before=""; unsafe_git=""
 
 # git on a writer's tree, from outside the sandbox: never rediscovering the
@@ -158,6 +158,23 @@ git_state() {
       \( -iname config -o -iname config.worktree -o -iname commondir -o -iname gitdir \
          -o -ipath '*/hooks/*' -o -ipath '*/info/*' \) \( -type f -o -type l \) -print 2>/dev/null \
     | LC_ALL=C sort | while IFS= read -r f; do fingerprint "$f"; done )
+}
+
+# Agent and editor config: files that make a tool run code when a session
+# opens in a tree, before anyone reads a diff (hooks, apiKeyHelper and MCP
+# servers in .claude/ and .mcp.json, pi extensions in .pi/, folder-open tasks
+# in .vscode/, direnv's .envrc, and the like). Every one in the tree, at any
+# depth and in any case, with each file's type, link target and content. No
+# git: this runs after the writer, too. Fails if the tree cannot be read.
+CONFIG_NAMES=(.claude .mcp.json .pi .codex .gemini .agents .dsh .opencode opencode.json opencode.jsonc .envrc .vscode)
+config_state() {
+  local names=() n tops
+  for n in "${CONFIG_NAMES[@]}"; do names+=(${names[@]+-o} -iname "$n"); done
+  tops=$(cd "$cwd" && find . -path ./.git -prune -o \( "${names[@]}" \) -prune -print 2>/dev/null) || return 1
+  [ -n "$tops" ] || return 0
+  ( cd "$cwd" && printf '%s\n' "$tops" | while IFS= read -r t; do
+      find "$t" \( ! -type d -o -empty \) -print 2>/dev/null || echo "unreadable $t"
+    done | LC_ALL=C sort | while IFS= read -r f; do fingerprint "$f"; done )
 }
 
 seat_cleanup() {
@@ -226,6 +243,7 @@ if [ "$mode" = write ]; then
     base_layouts=$(layout_entries "$base_head") || start_stamp=""   # fail closed
   fi
   [ -z "$git_dir" ] || base_index=$(index_listing) || start_stamp=""   # fail closed
+  config_before=$(config_state) || start_stamp=""   # fail closed
   git_state_before=$(git_state)
 fi
 
@@ -273,6 +291,15 @@ writer_git_suspects() {
   if [ "$(git_state)" != "$git_state_before" ]; then
     echo "$GITDIR_CHANGED"; return
   fi
+  local cfg
+  if ! cfg=$(config_state); then
+    echo "(could not read the tree's agent and editor config: cannot vouch for it)"; return
+  fi
+  if [ "$cfg" != "$config_before" ]; then
+    printf '%s\n%s\n' "$config_before" "$cfg" | LC_ALL=C sort | uniq -u | awk 'NF {print $2}' | sort -u \
+      | sed 's/$/ (agent or editor config changed during the run: a tool runs it when a session opens here)/'
+    return
+  fi
   # Writers are told not to commit; one that did would be committing past the
   # base. Its plant is still judged against the recorded base below.
   if [ -n "$git_dir" ] \
@@ -311,7 +338,7 @@ writer_git_suspects() {
 }
 
 flag_unsafe() { # <findings>
-  printf 'fusion: NOT committing: the writer left git metadata that git would execute. Inspect by hand before running git in %s:\n%s\n' \
+  printf 'fusion: NOT committing: the writer left git metadata or agent config that would run outside its sandbox. Inspect by hand before running git, or opening an agent, in %s:\n%s\n' \
     "$cwd" "$1" >>"$err_path"
   printf '%s\n' "$cwd" >>"$unsafe_trees"
   case $1 in "$GITDIR_CHANGED"*) [ -n "$git_common" ] && printf '%s\n' "$git_common" >>"$unsafe_trees" ;; esac

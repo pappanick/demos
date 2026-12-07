@@ -369,7 +369,11 @@ left: a changed `.git` entry, global git config, or gitdir config, attributes,
 hooks or pointers; a nested `.git`; or any other directory git would take for a
 repository. A tracked repository fixture counts too when it can reach outside
 itself (a `commondir`, a `config` or a symlink), since the writer may own what it
-points at, so a tree holding one gets no writer. What it compares against (the start time, the gitdir state, the
+points at, so a tree holding one gets no writer. So does agent or editor config
+the writer changed (`.claude/`, `.mcp.json`, `.pi/`, `.codex/`, `.gemini/`,
+`.agents/`, `.dsh/`, `.opencode/`, `opencode.json`, `.envrc`, `.vscode/`, at any
+depth): a tool runs it when a session opens in that tree, before anyone reads a
+diff. What it compares against (the start time, the gitdir state, the
 base commit's entries) is taken before the writer starts and kept in memory,
 never in a file, index or object store the writer could reach. It stages from
 a private index rebuilt from the base commit, never the writer's (whose entries

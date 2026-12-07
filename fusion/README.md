@@ -26,7 +26,7 @@ runs on a free tier.
 each seat to the newest model in its family and tier — the OpenCode Go model
 list for the opencode seats, `~/.codex/models_cache.json` for Codex, `agy models`
 for Antigravity — and reports any seat that has moved past its default. A tier
-never changes (a `-max` seat never becomes `-flash`). In the pi port, set
+never changes (a `-max` seat never becomes `-flash`). Set
 `FUSION_RESOLVE_LATEST=0` to pin.
 
 The Claude Fable 5 seat is archived in [`archive/`](archive/README.md) and can
@@ -50,25 +50,24 @@ Since this repo holds several demos, you can check out only what Fusion needs:
 
 ### pi and DSH (DeepSeek Harness)
 
-The pi port is a sibling variant under `pi/`: the host agent is the judge and
-drives the panelists as `pi` headless seats through `scripts/seat.sh`, so there is
-no Claude subagent seat. Install it with:
+The same skill runs in pi and DSH: the host agent is the judge and drives the
+panelists as headless seats through `scripts/seat.sh`, so there is no Claude
+subagent seat. `fusion/pi/skills/fusion` and `fusion/dsh/skills/fusion` are
+symlinks to `fusion/skills/fusion`. Install with:
 
 ```
 git clone git@github.com:pappanick/demos.git ~/demos
 ~/demos/install.sh --harness pi    # or --harness dsh
 ```
 
-That links `fusion/pi/skills/fusion` into `~/.pi/agent/skills/fusion` (override
-with `PI_CODING_AGENT_DIR`). Re-run it after a `git pull`; it is idempotent. Pi
-then exposes the skill as `/skill:fusion`, and the variant ships with the
-provider fallback extension assumed by its seat script.
+That links the skill into `~/.pi/agent/skills/fusion` (override with
+`PI_CODING_AGENT_DIR`). Re-run it after a `git pull`; it is idempotent. Pi then
+exposes the skill as `/skill:fusion`.
 
-DSH consumes the same variant (`fusion/dsh/skills/fusion` is a symlink to it).
-Install with `./install.sh --harness dsh` to link it into `~/.dsh/skills/fusion`
+For DSH, `./install.sh --harness dsh` links it into `~/.dsh/skills/fusion`
 (override with `DSH_HOME`). DSH scans that root natively — it also reads
 `~/.agents/skills`, `<repo>/.dsh/skills`, and `<repo>/.agents/skills`, and watches
-them live — so no cordis patch or profile edit is involved. Because the variant
+them live — so no cordis patch or profile edit is involved. Because the skill
 sets `disable-model-invocation: true`, DSH lists it as user-only: you invoke it by
 typing `/fusion` (or picking it from the `/` menu), and the model will not select
 it on its own. DSH's skill entry path is `/name`, not pi's `/skill:name`.
@@ -81,8 +80,8 @@ the shared seat script, not of DSH.
 
 No Codex variant yet — `fusion/codex/` does not exist, so `install.sh` installs
 nothing for it. When it lands, it is one directory plus a `codex)` case in the
-installer, and CI (`scripts/check-consistency.py`) will enforce that its seat
-models match the Claude and pi variants.
+installer, and CI (`scripts/check-consistency.py`) will enforce that it links
+the one skill.
 
 ### What you get with nothing else installed
 
@@ -181,10 +180,10 @@ consensus:
 ```
 fusion/
 ├── .claude-plugin/plugin.json          # plugin manifest
-├── skills/fusion/SKILL.md              # Claude Code protocol (judge instructions)
-├── pi/skills/fusion/SKILL.md           # pi protocol variant (pi is the judge)
-├── pi/skills/fusion/scripts/           # seat.sh (one seat), panel.sh (whole panel)
-├── dsh/skills/fusion                   # symlink: DSH reads the pi variant
+├── skills/fusion/SKILL.md              # the protocol (judge instructions), every harness
+├── skills/fusion/scripts/              # seat.sh (one seat), panel.sh (panel), sandbox.sh
+├── pi/skills/fusion                    # symlink to skills/fusion, for pi
+├── dsh/skills/fusion                   # symlink to skills/fusion, for DSH
 ├── agents/fusion-opus-panelist.md      # Claude Opus seat
 ├── archive/fusion-fable-panelist.md    # Claude Fable 5 seat (archived, not loaded)
 └── opencode/opencode.jsonc             # OpenRouter fallback registration (opt-in)

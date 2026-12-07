@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # Install demos skills into local agent harnesses (pi, codex, ...).
 #
-# A demo is authored once per harness. The layout convention is:
+# A skill is written once, in the Claude Code plugin layout; every other harness
+# gets a symlink to it. The layout convention is:
 #
-#   <plugin>/skills/<skill>/SKILL.md        Claude Code plugin (installed via /plugin)
-#   <plugin>/<harness>/skills/<skill>/      any other harness; this script links it
+#   <plugin>/skills/<skill>/SKILL.md        the skill; Claude Code installs it via /plugin
+#   <plugin>/<harness>/skills/<skill>       symlink to it; this script links it in
 #
 # Example:
 #   fusion/skills/fusion/                   -> Claude Code (plugin marketplace)
-#   fusion/pi/skills/fusion/                -> $PI_CODING_AGENT_DIR/skills/fusion
-#   fusion/dsh/skills/fusion/               -> $DSH_HOME/skills/fusion (DeepSeek Harness)
-#   fusion/codex/skills/fusion/             -> $CODEX_HOME/skills/fusion
+#   fusion/pi/skills/fusion                 -> $PI_CODING_AGENT_DIR/skills/fusion
+#   fusion/dsh/skills/fusion                -> $DSH_HOME/skills/fusion (DeepSeek Harness)
 #
 # Usage:
 #   ./install.sh                      link every harness skill found (skips

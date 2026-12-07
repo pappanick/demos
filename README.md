@@ -73,18 +73,16 @@ and the panel becomes real. See [`fusion/README.md`](fusion/README.md).
 ## Layout
 
 ```
-<plugin>/skills/<skill>/SKILL.md          # Claude Code plugin skill (auto-discovered)
-<plugin>/<harness>/skills/<skill>/        # another harness's variant, linked by install.sh
+<plugin>/skills/<skill>/SKILL.md          # the skill; Claude Code loads it as a plugin
+<plugin>/<harness>/skills/<skill>         # symlink to it, linked by install.sh
 ```
 
-A harness variant exists only where the driving differs in substance: the pi port
-runs panelists through `pi` headless seats and `scripts/seat.sh`, which Claude Code
-does with subagents. DSH reuses that variant — its loader reads the same Agent
-Skills roots (`~/.dsh/skills`, `~/.agents/skills`, `<repo>/.dsh/skills`) and picks
-the skill up automatically — so `fusion/dsh/skills/fusion` is a symlink to the pi
-directory rather than a third copy to keep in step. The protocol itself (roster,
-run files, convergence test) is kept in step by `scripts/check-consistency.py`,
-which CI runs on every push.
+Each skill is written once. Where harnesses differ (Claude Code adds an Opus
+subagent seat; pi and DSH name skills differently), the one `SKILL.md` says so in
+a short per-harness section, and every other harness directory is a symlink to
+the canonical one rather than a copy to keep in step. `scripts/check-consistency.py`,
+which CI runs on every push, fails if a harness directory is anything but that
+link, or if the roster, README and seat runner disagree.
 
 ## License
 

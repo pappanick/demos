@@ -35,12 +35,12 @@ SKILL = ROOT / "fusion" / "skills" / "fusion" / "SKILL.md"
 OPENCODE = ROOT / "fusion" / "opencode" / "opencode.jsonc"
 PLUGIN_README = ROOT / "fusion" / "README.md"
 
-# The pi port is a second authored variant of the same skill (the harnesses drive
-# panelists differently, so the prose cannot be shared). The model IDs and the
-# scripts the instructions invoke must still agree with the Claude variant.
-PI_SKILL = ROOT / "fusion" / "pi" / "skills" / "fusion" / "SKILL.md"
-# One seat runner for every harness: it lives in the canonical skill dir and the
-# other harness dirs reach it through symlinks.
+# One skill for every harness: fusion/skills/fusion is canonical (the Claude Code
+# plugin reads it there) and each other harness dir, fusion/<harness>/skills/fusion,
+# is a symlink to it. A second authored copy drifts; this is the guard.
+SKILL_DIR = SKILL.parent
+# Agent Skills spec limit; harnesses truncate or reject longer descriptions.
+DESCRIPTION_MAX = 1024
 SCRIPTS = ROOT / "fusion" / "skills" / "fusion" / "scripts"
 SCRIPT_FILES = ("seat.sh", "panel.sh", "sandbox.sh")
 INSTALLER = ROOT / "install.sh"
@@ -55,9 +55,9 @@ ROSTER_RE = re.compile(r"^## Panel Roster\n(.*?)(?=^## )", re.DOTALL | re.MULTIL
 def roster_seat_models(text):
     """Model IDs from the seat table only.
 
-    Whole-file extraction is wrong for the pi variant: its preamble names the
-    judge model (`openrouter/deepseek/deepseek-v4.1-flash-1017`), which is a
-    local preference, not a panelist registration.
+    Whole-file extraction is wrong: the Harnesses section names pi's judge model
+    (`openrouter/deepseek/deepseek-v4.1-flash-1017`), which is a local
+    preference, not a panelist registration.
     """
     section = ROSTER_RE.search(text)
     if not section:
@@ -183,8 +183,8 @@ def main():
         )
 
     # --- every model the skill invokes is registered in every place ---
-    skill_models = set(MODEL_RE.findall(skill_text))
-    check(skill_models, "no openrouter model IDs found in SKILL.md — regex stale?")
+    skill_models, go_models = roster_seat_models(skill_text)
+    check(skill_models, "no openrouter model IDs in the SKILL.md Panel Roster — regex stale?")
 
     compare(skill_models, registered_models(OPENCODE.read_text(), "opencode.jsonc"),
             "opencode.jsonc")
@@ -202,8 +202,7 @@ def main():
         check(model in readme_text,
               f"fusion/README.md never mentions {model}")
 
-    go_models = set(GO_MODEL_RE.findall(skill_text))
-    check(go_models, "no opencode-go model IDs found in SKILL.md — regex stale?")
+    check(go_models, "no opencode-go model IDs in the SKILL.md Panel Roster — regex stale?")
     check(len(go_models) == len(skill_models),
           f"SKILL.md has {len(go_models)} OpenCode Go primaries but "
           f"{len(skill_models)} OpenRouter fallbacks — every opencode seat needs both")
@@ -211,24 +210,25 @@ def main():
         check(model in readme_text,
               f"fusion/README.md never mentions OpenCode Go model {model}")
 
-    # --- the pi port agrees with the Claude variant ---
-    check(PI_SKILL.exists(),
-          "missing fusion/pi/skills/fusion/SKILL.md — the pi harness would have no skill")
-    if PI_SKILL.exists():
-        pi_text = PI_SKILL.read_text()
-        front = FRONTMATTER_RE.match(pi_text)
-        check(front, "pi SKILL.md has no YAML frontmatter — pi will not load it")
-        declared = NAME_RE.search(front.group(1)) if front else None
-        check(declared and declared.group(1) == "fusion",
-              "pi SKILL.md must declare `name: fusion`, matching its directory")
-        check("description:" in (front.group(1) if front else ""),
-              "pi SKILL.md has no description — pi will not advertise it")
-        pi_models, pi_go_models = roster_seat_models(pi_text)
-        check(pi_models, "pi SKILL.md has no seat table model IDs — roster regex stale?")
-        compare(skill_models, pi_models, "pi SKILL.md roster (openrouter fallbacks)")
-        compare(go_models, pi_go_models, "pi SKILL.md roster (OpenCode Go primaries)")
-        check("scripts/seat.sh" in pi_text and "scripts/panel.sh" in pi_text,
-              "pi SKILL.md does not reference scripts/seat.sh and scripts/panel.sh")
+    # --- the one skill: loadable everywhere, reached by every harness ---
+    front = FRONTMATTER_RE.match(skill_text)
+    check(front, "SKILL.md has no YAML frontmatter — harnesses will not load it")
+    meta = front.group(1) if front else ""
+    declared = NAME_RE.search(meta)
+    check(declared and declared.group(1) == SKILL_DIR.name,
+          f"SKILL.md must declare `name: {SKILL_DIR.name}`, matching its directory")
+    desc = re.search(r'^description:\s*"?(.*?)"?\s*$', meta, re.MULTILINE)
+    check(desc and desc.group(1), "SKILL.md has no description — harnesses will not advertise it")
+    if desc:
+        check(len(desc.group(1)) <= DESCRIPTION_MAX,
+              f"SKILL.md description is {len(desc.group(1))} chars; the limit is {DESCRIPTION_MAX}")
+    check("scripts/seat.sh" in skill_text and "scripts/panel.sh" in skill_text,
+          "SKILL.md does not reference scripts/seat.sh and scripts/panel.sh")
+    for harness_dir in sorted((ROOT / "fusion").glob("*/skills/*")):
+        rel = harness_dir.relative_to(ROOT)
+        check(harness_dir.is_symlink() and harness_dir.resolve() == SKILL_DIR.resolve(),
+              f"{rel} must be a symlink to {SKILL_DIR.relative_to(ROOT)} — one skill "
+              f"for every harness, never a second copy")
 
     for name in SCRIPT_FILES:
         script = SCRIPTS / name
@@ -260,19 +260,6 @@ def main():
               f"fusion/{harness}/skills/ ships a skill but {harness!r} is not a known "
               f"harness — add it to install.sh and KNOWN_HARNESSES")
 
-    # Every shipped variant must declare the name of the directory it lives in:
-    # pi and DSH both surface the skill by that name, and DSH reloads on rename.
-    for manifest in sorted((ROOT / "fusion").glob("*/skills/*/SKILL.md")):
-        skill_name = manifest.parent.name
-        text = manifest.read_text()
-        declared = NAME_RE.search(text)
-        check(declared and declared.group(1) == skill_name,
-              f"{manifest.relative_to(ROOT)} must declare `name: {skill_name}` "
-              f"matching its directory")
-        check("description:" in text.split("---")[1] if text.startswith("---") else False,
-              f"{manifest.relative_to(ROOT)} has no frontmatter description — "
-              f"harnesses will not advertise it")
-
     return report(skill_models, go_models)
 
 
@@ -283,8 +270,8 @@ def report(models=(), go_models=()):
             print(f"  - {f}", file=sys.stderr)
         return 1
     print(f"OK — manifests agree; {len(models)} model ID(s) consistent across "
-          f"both SKILL.md variants, opencode.jsonc, and both README sites; "
-          f"pi scripts and install.sh present")
+          f"SKILL.md, opencode.jsonc, and both README sites; every harness "
+          f"links the one skill; scripts and install.sh present")
     for m in sorted(models):
         print(f"  openrouter/{m}")
     for m in sorted(go_models):

@@ -14,6 +14,15 @@ results, instead of trusting one model alone. You are the **judge**; the panel i
 | MiMo (`mimo-v2.6-pro`) | `pi` → OpenCode Go, fallback OpenRouter `xiaomi/mimo-v2.6-pro` |
 | DeepSeek (`deepseek-v4.1-flash`) | `pi` → OpenCode Go, fallback OpenRouter `deepseek/deepseek-v4.1-flash` |
 
+**The default panel is the first three: Opus, Gemini Neon and Codex Astra.** The
+other five run only when you ask:
+
+```
+/fusion:fusion plan: <task>             # Opus, Neon, Astra
+/fusion:fusion plan +deepseek: <task>   # those three plus DeepSeek (any seat works)
+/fusion:fusion full plan: <task>        # all eight
+```
+
 Antigravity, Codex, Kimi, GLM, Qwen, MiMo, and DeepSeek are all agentic CLIs with
 local file/worktree access, so they are equal members in every mode — including
 writing code in isolated worktrees during parallel execution. The five OpenCode Go
@@ -110,8 +119,8 @@ it actually ran, and proceeds. But be clear about what two seats buy you:
 - A Claude-only review is a one-model review — which is the thing this skill
   exists to avoid.
 
-**Install one external CLI and the panel becomes real.** `plan:` needs two
-external seats to clear the quorum threshold; `review:` wants two as well.
+**Install `agy` and `codex` and the default panel becomes real.** The threshold is
+three seats, so if either is missing or skipped, add another one, such as `+deepseek`.
 
 | Seat | Needs | Seats added |
 | --- | --- | --- |
@@ -143,7 +152,8 @@ When a seat resolves to a model newer than pi's catalog knows, run
 To see which seats would run, without spending a token:
 
 ```
-<skill-dir>/scripts/panel.sh --check            # every default seat
+<skill-dir>/scripts/panel.sh --check            # the default panel
+<skill-dir>/scripts/panel.sh --check full       # every seat
 <skill-dir>/scripts/panel.sh --check kimi codex # just these
 ```
 

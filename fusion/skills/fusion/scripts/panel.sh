@@ -1,23 +1,55 @@
 #!/usr/bin/env bash
-# Run the whole Fusion panel in parallel and print a roll-call summary.
+# Run a Fusion panel in parallel and print a roll-call summary.
 #
 # Usage:
 #   panel.sh <run-dir> <plan|review|write> [seats...] [-- pass-through...]
-#   panel.sh .fusion/runs/20260101-120000 review kimi glm codex
+#   panel.sh .fusion/runs/20260101-120000 review                 the default panel
+#   panel.sh .fusion/runs/20260101-120000 review +deepseek       default plus a seat
+#   panel.sh .fusion/runs/20260101-120000 review full            every seat
+#   panel.sh .fusion/runs/20260101-120000 review kimi glm codex  exactly these
 #   panel.sh <run-dir> plan -- --timeout 600
 #   panel.sh --check [seats...]   preflight only: spends no tokens, exits 1 on any FAIL
 #
-# Default seats: kimi glm qwen mimo deepseek agy codex, plus claude outside Claude
-# Code (inside it, the judge seats Opus as a subagent). FUSION_SEATS overrides.
-# Quorum: FUSION_QUORUM, default 3. Prints DEGRADED when fewer seats return blocks.
+# Default seats: agy codex; `full` adds kimi glm qwen mimo deepseek. Both add claude
+# outside Claude Code (inside it, the judge seats Opus as a subagent). FUSION_SEATS
+# overrides the default and takes the same words.
+# Quorum: FUSION_QUORUM, default 3. Prints DEGRADED when fewer seats return blocks;
+# inside Claude Code the Opus subagent, which this script cannot see, is counted as
+# pending.
 #
 # The judge must still read every results/<seat>.md itself. This script never
 # summarizes a block and never writes LEDGER.md.
 set -uo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-default_seats="kimi glm qwen mimo deepseek agy codex"
-[ "${CLAUDECODE:-}" = 1 ] || default_seats="$default_seats claude"
+default_seats="agy codex"
+full_seats="kimi glm qwen mimo deepseek agy codex"
+if [ "${CLAUDECODE:-}" != 1 ]; then
+  default_seats="$default_seats claude"
+  full_seats="$full_seats claude"
+fi
+
+# Seat words -> `seats`: `default` and `full` name a panel, `+seat` adds to the default
+# (or to whatever else is named), a bare seat is taken as is. Duplicates collapse.
+seats=()
+expand_seats() { # [words...]
+  local w s list="" named=0 words=()
+  [ $# -eq 0 ] && read -r -a words <<<"${FUSION_SEATS:-default}" && set -- "${words[@]}"
+  for w in "$@"; do case $w in +full) ;; +*) ;; *) named=1 ;; esac; done
+  for w in "$@"; do [ "$w" = +full ] && named=1; done
+  [ $named = 0 ] && set -- default "$@"
+  for w in "$@"; do
+    case ${w#+} in
+      default) list="$list $default_seats" ;;
+      full) list="$list $full_seats" ;;
+      *) list="$list ${w#+}" ;;
+    esac
+  done
+  seats=()
+  for s in $list; do
+    case " ${seats[*]:-} " in *" $s "*) ;; *) seats+=("$s") ;; esac
+  done
+}
 
 # ---------- --check: zero-token preflight ----------
 # Answers "would this panel run?" without spending a token: every CLI present
@@ -25,8 +57,8 @@ default_seats="kimi glm qwen mimo deepseek agy codex"
 # it, and the guards that keep seats read-only in place. FAIL means the seat
 # would be skipped; WARN means it runs with less than it should.
 preflight() { # [seats...]
-  local seats=("$@") s n_fail=0 n_warn=0
-  [ ${#seats[@]} -eq 0 ] && read -r -a seats <<<"${FUSION_SEATS:-$default_seats}"
+  local s n_fail=0 n_warn=0
+  expand_seats "$@"
   line() { printf '  %-9s %-5s %s\n' "$1" "$2" "$3"
            case $2 in FAIL) n_fail=$((n_fail + 1)) ;; WARN) n_warn=$((n_warn + 1)) ;; esac; }
   have() { command -v "$1" >/dev/null 2>&1; }
@@ -120,15 +152,15 @@ run_dir=${1:?usage: panel.sh <run-dir> <plan|review|write> [seats...] | panel.sh
 mode=${2:?missing mode}
 shift 2
 
-seats=()
+words=()
 while [ $# -gt 0 ]; do
   case $1 in
     --) shift; break ;;
     -*) echo "panel.sh: unknown option $1" >&2; exit 2 ;;
-    *) seats+=("$1"); shift ;;
+    *) words+=("$1"); shift ;;
   esac
 done
-[ ${#seats[@]} -eq 0 ] && read -r -a seats <<<"${FUSION_SEATS:-$default_seats}"
+if [ ${#words[@]} -eq 0 ]; then expand_seats; else expand_seats "${words[@]}"; fi
 extra=("$@")
 
 run_dir=$(cd "$run_dir" && pwd)
@@ -150,8 +182,16 @@ done <"$run_dir/results/status.tsv"
 
 printf 'PANEL ROLL-CALL (%s, %s)\n' "$mode" "$(basename "$run_dir")"
 for r in "${rows[@]}"; do printf '  %s\n' "$r"; done
-printf 'QUORUM: %s/%s returned (threshold %s)\n' "$returned" "$total" "$quorum"
-if [ "$returned" -lt "$quorum" ]; then
+# Inside Claude Code the judge runs Opus as a subagent, so its block is not in
+# status.tsv: count it as pending rather than calling a healthy default panel degraded.
+pending=0
+[ "${CLAUDECODE:-}" = 1 ] && case " ${seats[*]} " in *" claude "*) ;; *) pending=1 ;; esac
+printf 'QUORUM: %s/%s returned (threshold %s)' "$returned" "$total" "$quorum"
+[ $pending = 1 ] && printf ', plus the Opus subagent if it returns'
+printf '\n'
+if [ "$returned" -lt "$quorum" ] && [ $((returned + pending)) -ge "$quorum" ]; then
+  printf 'VERDICT: PENDING OPUS — a real panel only if fusion-opus-panelist returns its block; DEGRADED if not.\n'
+elif [ "$returned" -lt "$quorum" ]; then
   printf 'VERDICT: DEGRADED — fewer than %s independently prompted panelists returned blocks.\n' "$quorum"
   printf 'CONVERGENCE: fallback path only; the convergence test cannot pass on a degraded panel.\n'
 else

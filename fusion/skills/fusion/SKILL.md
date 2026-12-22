@@ -1,6 +1,6 @@
 ---
 name: fusion
-description: "Run a local Fusion panel with this session as judge: Kimi, GLM, Qwen, MiMo and DeepSeek (OpenCode Go, OpenRouter fallback), Gemini via agy, Codex, and Claude, each on its family's latest model. Planning, harsh review, and serial or parallel execution, adjudicated by bounded evidence-gated consensus rounds. Explicit invocation only, with a mode prefix."
+description: "Run a local Fusion panel with this session as judge: by default Codex, Claude and Gemini via agy; on request (+deepseek, full) also Kimi, GLM, Qwen, MiMo and DeepSeek (OpenCode Go, OpenRouter fallback). Each runs on its family's latest model. Planning, harsh review, and serial or parallel execution, adjudicated by bounded evidence-gated consensus rounds. Explicit invocation only, with a mode prefix."
 disable-model-invocation: true
 license: MIT
 metadata:
@@ -56,6 +56,9 @@ The user text after the invocation is the task. Determine mode from the prefix:
 
 If unclear, choose `plan` for decisions and `review` for existing diffs.
 
+Panel words may stand beside the mode (`plan +deepseek: …`, `full review: …`).
+They pick the panel, per Panel sizing, and are not part of the task.
+
 ## Panel Roster
 
 Every CLI seat is driven by `scripts/seat.sh`; `scripts/panel.sh` runs several
@@ -104,8 +107,8 @@ OpenRouter hop needs pi's `openrouter` provider authed
 The five pi seats are five distinct labs (Moonshot, Z.ai, Alibaba, Xiaomi,
 DeepSeek), so they do not correlate by provider — but they share pi, the
 OpenCode Go quota, and one account's region settings. When one fails for one of
-those reasons expect the others to follow, and remember that losing this whole
-sub-panel at once can cross the DEGRADED threshold on its own.
+those reasons expect the others to follow. They run only when the user asks for them
+(see Panel sizing).
 
 `claude` runs on the user's own Claude login and never through OpenRouter: if
 the CLI fails, the seat is skipped. It runs `--restricted --safe-mode`: no
@@ -128,6 +131,10 @@ unless the user asks for it explicitly.
 
 Quorum: **3 returning seats** (env `FUSION_QUORUM`). Fewer → label the run
 `DEGRADED` and say so before adjudicating. A missing CLI is a skip, never fatal.
+The default panel is exactly three seats, so one skip degrades it: say which seat was
+lost and that `+<seat>` would restore the quorum, and do not add one yourself. Inside
+Claude Code `panel.sh` cannot see the Opus subagent and prints `PENDING OPUS`; settle
+that verdict once `results/opus.md` exists.
 
 **Parity invariant.** Every panelist receives the same context packet, the same
 read access to the material under analysis, and the same verify-or-reject
@@ -135,14 +142,22 @@ mandate. If one seat gets a source path, a verify instruction, or a challenge
 mandate, every seat gets it — the Claude seat included. Unequal inputs produce
 unequal conclusions that the judge will misread as disagreement between models.
 
-**Panel sizing** is a judge decision, not a constant. `plan` and
-`execute parallel` use the full panel — diverse priors and diverse
-implementations are the product. `review` of a diff under ~200 changed lines uses
-three seats (in Claude Code: `opus` plus two CLI seats; elsewhere any three, e.g.
-`claude kimi codex`); `execute serial` uses the writer plus two reviewers. Eight
-seats on a ten-line diff costs more judge labor than doing the review, which is
-how this skill gets abandoned for the cases it should serve daily. State the size
-chosen and why in `LEDGER.md`. Never pad to the full panel for symmetry.
+**Panel sizing** is the user's decision. The default panel, in every mode, is three
+seats: Codex (Astra), Claude (Opus) and agy (Gemini Neon). The other five run only when
+the user asks for them:
+
+| The user says | `panel.sh` seats |
+| --- | --- |
+| nothing about the panel | none (the default) |
+| `+deepseek`, or `+` any seat | `+deepseek`: the default plus that seat |
+| `full` | `full`: all eight |
+| seats by name, no `+` | those names: exactly those seats |
+
+Never widen the panel on your own. When a decision looks high-stakes enough for more
+priors, run the default and say in the answer that `full` is available. `execute serial`
+uses the writer plus the other seats as reviewers. agy is not a writer by default, so
+`execute parallel` has two writers, Codex and Claude, unless the user adds seats. State
+the panel that ran in `LEDGER.md`.
 
 ## Required Run Files
 
@@ -309,7 +324,7 @@ new evidence that forced it.
 ### Plan
 
 1. Write `PROMPT.md` and `prompts/_shared.md`; create `LEDGER.md`.
-2. `scripts/panel.sh <run-dir> plan` — runs the CLI seats in parallel, prints the
+2. `scripts/panel.sh <run-dir> plan [seats...]` — runs the CLI seats in parallel, prints the
    roll-call and quorum verdict. In Claude Code, launch `fusion-opus-panelist`
    at the same time (see Claude Code).
 3. Append every returned block to `LEDGER.md` verbatim, in seat order.
@@ -321,9 +336,8 @@ new evidence that forced it.
 ### Review
 
 1. Build `PROMPT.md` with the current diff, files, tests, constraints.
-2. `scripts/panel.sh <run-dir> review [seats...]` — size the panel per Panel
-   sizing and pass the seats explicitly. State the size chosen and why in
-   `LEDGER.md`.
+2. `scripts/panel.sh <run-dir> review [seats...]` — pass the user's panel
+   words, if any (see Panel sizing).
 3. Append all blocks; judge which findings are valid.
 4. Small reviews stay single-pass. High-stakes or large diffs (>~200 changed
    lines) go through Consensus Rounds.

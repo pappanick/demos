@@ -70,14 +70,14 @@ timeouts, stderr capture, and provider attribution.
 | `qwen` | pi headless | `opencode-go/qwen4-max` → `openrouter/qwen/qwen4-max` |
 | `mimo` | pi headless | `opencode-go/mimo-v2.6-pro` → `openrouter/xiaomi/mimo-v2.6-pro` |
 | `deepseek` | pi headless | `opencode-go/deepseek-v4.1-flash` → `openrouter/deepseek/deepseek-v4.1-flash` |
-| `agy` | `agy` CLI | latest `Gemini * Neon (High)` (default `Gemini 4 Neon (High)`), sandboxed, tool-less, empty scratch cwd |
-| `codex` | `codex` CLI | latest `gpt-*-astra` (default `gpt-6.2-astra`), `-s read-only` |
+| `agy` | `agy` CLI | latest `gemini-*-neon-high` (default `gemini-4-neon-high`), sandboxed, tool-less, empty scratch cwd |
+| `codex` | `codex` CLI | latest `gpt-*-astra` (default `gpt-6.3-astra`), `-s read-only` |
 | `opus` | Claude Code subagent | `fusion-opus-panelist`, the `opus` alias (latest Opus) — Claude Code only |
 | `claude` | `claude` CLI (`claude -p`) | the `opus` alias (latest Opus), `Read,Grep,Glob` (plus `Edit,Write` as a writer, never a shell), no MCP, skills or hooks — every harness but Claude Code |
 
 **Always latest.** The IDs above are pinned defaults. `seat.sh` resolves every
 pi seat to the newest model in its family and tier at call time (the OpenCode
-Go public model list), agy to the newest `Gemini <ver> Neon (High)` in
+Go public model list), agy to the newest `gemini-<ver>-neon-high` in
 `agy models`, and Codex to the highest `gpt-*-astra` in
 `~/.codex/models_cache.json`, and runs `claude` on the `opus` alias, which Claude
 Code itself keeps on the latest Opus; if the resolved model fails for a provider

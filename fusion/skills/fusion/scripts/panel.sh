@@ -81,10 +81,10 @@ preflight() { # [seats...]
       agy)
         have agy || { line agy FAIL "agy not on PATH"; continue; }
         local neon
-        neon=$(timeout 30 agy models 2>/dev/null | awk -F'\t' '{print $2}' \
-          | grep -E '^Gemini [0-9.]+ Neon \(High\)$' | sort -V | tail -1)
+        neon=$(timeout 30 agy models 2>/dev/null | awk -F'\t' '{print $1}' \
+          | grep -E '^gemini-[0-9]+([.-][0-9]+)*-neon-high$' | sort -V | tail -1)
         if [ -n "$neon" ]; then line agy ok "$neon"
-        else line agy FAIL "agy models lists no Gemini Neon (High): not logged in, or the tier moved"; fi
+        else line agy FAIL "agy models lists no gemini-*-neon-high: not logged in, or the tier moved"; fi
         local f allow
         for f in "$HOME/.gemini/antigravity-cli/settings.json"; do
           [ -f "$f" ] || continue

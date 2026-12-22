@@ -591,12 +591,13 @@ fi
 
 # ---------- agy (Antigravity / Gemini) ----------
 if [ "$seat" = "agy" ]; then
-  agy_pinned="Gemini 4 Neon (High)"
+  agy_pinned="gemini-4-neon-high"
   agy_model=${FUSION_AGY_MODEL:-}
   if [ -z "$agy_model" ] && [ "${FUSION_RESOLVE_LATEST:-1}" != 0 ]; then
-    # newest Neon at High effort; `agy models` prints "<slug>\t<display name>"
-    agy_model=$(timeout 30 agy models 2>/dev/null | awk -F'\t' '{print $2}' \
-      | grep -E '^Gemini [0-9.]+ Neon \(High\)$' | sort -V | tail -1)
+    # newest Neon at High effort; `agy models` prints "<slug>\t<display name>".
+    # Match the slug: display names carry no version and have been reworded.
+    agy_model=$(timeout 30 agy models 2>/dev/null | awk -F'\t' '{print $1}' \
+      | grep -E '^gemini-[0-9]+([.-][0-9]+)*-neon-high$' | sort -V | tail -1)
   fi
   agy_model=${agy_model:-$agy_pinned}
   # Read-only modes. agy has no hard read-only mode, and `--mode plan` is no
@@ -641,7 +642,7 @@ fi
 
 # ---------- codex (ChatGPT subscription) ----------
 if [ "$seat" = "codex" ]; then
-  codex_pinned=gpt-6.2-astra
+  codex_pinned=gpt-6.3-astra
   codex_model=${FUSION_CODEX_MODEL:-}
   if [ -z "$codex_model" ] && [ "${FUSION_RESOLVE_LATEST:-1}" != 0 ]; then
     codex_model=$(jq -r '.models[]?.slug // empty' "${CODEX_HOME:-$HOME/.codex}/models_cache.json" 2>/dev/null \

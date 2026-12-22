@@ -6,8 +6,8 @@ results, instead of trusting one model alone. You are the **judge**; the panel i
 | Panelist | How it runs |
 | --- | --- |
 | Claude Opus (latest, via the `opus` alias) | in Claude Code, the `fusion-opus-panelist` subagent; in any other harness, the `claude` seat (`claude` CLI, your Claude login) |
-| Antigravity (latest `Gemini * Neon (High)`, default `Gemini 4 Neon (High)`) | `agy` CLI |
-| Codex (latest `gpt-*-astra`, default `gpt-6.2-astra`) | `codex` CLI |
+| Antigravity (latest `gemini-*-neon-high`, default `gemini-4-neon-high`) | `agy` CLI |
+| Codex (latest `gpt-*-astra`, default `gpt-6.3-astra`) | `codex` CLI |
 | Kimi (`kimi-k3.1-pro`) | `pi` → OpenCode Go, fallback OpenRouter `moonshotai/kimi-k3.1-pro` |
 | GLM (`glm-5.3`) | `pi` → OpenCode Go, fallback OpenRouter `z-ai/glm-5.3` |
 | Qwen (`qwen4-max`) | `pi` → OpenCode Go, fallback OpenRouter `qwen/qwen4-max` |
